@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct MatchingView: View {
@@ -10,6 +11,8 @@ struct MatchingView: View {
     @State private var candidates: [RequestedSong.ID: [TrackCandidate]] = [:]
     @State private var isLoading = true
     @State private var errorMessage: String?
+    @State private var crateMessage: String?
+    @State private var showCrateConfirmation = false
 
     private var event: SetlistEvent? { eventStore.events.first { $0.id == eventID } }
     private var selectedRequest: RequestedSong? {
@@ -32,6 +35,28 @@ struct MatchingView: View {
         }
         .task { await buildMatches() }
         .safeAreaInset(edge: .bottom, spacing: 0) { PlaybackBar() }
+        .confirmationDialog("Create a temporary test crate?", isPresented: $showCrateConfirmation) {
+            Button("Create test crate") {
+                guard let event else { return }
+                do {
+                    let url = try SeratoCrate.createTemporaryTestCrate(event: event)
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                    crateMessage = "Created a temporary test crate with \(chosenCount(event)) selected tracks. It has not been added to Serato."
+                } catch {
+                    crateMessage = "Could not create the test crate. Confirm that tracks are on your Mac’s internal drive and try again."
+                }
+            }
+        } message: {
+            Text("This creates a file in a temporary folder. Your Serato library and music files will not be changed.")
+        }
+        .alert("Test crate", isPresented: Binding(
+            get: { crateMessage != nil },
+            set: { if !$0 { crateMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { crateMessage = nil }
+        } message: {
+            Text(crateMessage ?? "")
+        }
         .alert("Setlist couldn’t preview this track", isPresented: Binding(
             get: { playback.errorMessage != nil },
             set: { if !$0 { playback.dismissError() } }
@@ -48,6 +73,8 @@ struct MatchingView: View {
                 Text("REQUEST LIST").font(.caption.weight(.bold)).foregroundStyle(.secondary)
                 Text("\(event.requestSongs.count) songs · \(chosenCount(event)) selected")
                     .font(.subheadline).foregroundStyle(.secondary)
+                Button("Create test crate…") { showCrateConfirmation = true }
+                    .disabled(isLoading || chosenCount(event) == 0)
             }
             .padding(20)
 

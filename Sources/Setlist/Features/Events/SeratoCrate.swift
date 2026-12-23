@@ -8,6 +8,18 @@ enum SeratoCrate {
         case unsupportedPath(String)
     }
 
+    /// Creates a new, uniquely named temporary directory for review. No Serato
+    /// folder is accessed and no existing file is replaced.
+    static func createTemporaryTestCrate(event: SetlistEvent) throws -> URL {
+        let data = try encode(event: event)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Setlist-Crate-Test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let destination = directory.appendingPathComponent("Setlist Test.crate")
+        try data.write(to: destination, options: .withoutOverwriting)
+        return destination
+    }
+
     static func encode(event: SetlistEvent) throws -> Data {
         let paths = event.requestSongs.compactMap { event.selectedTrackPaths[$0.id.uuidString] }
         guard !paths.isEmpty else { throw Error.noTracks }

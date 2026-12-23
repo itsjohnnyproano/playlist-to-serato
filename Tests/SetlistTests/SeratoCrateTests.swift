@@ -33,6 +33,27 @@ final class SeratoCrateTests: XCTestCase {
         XCTAssertThrowsError(try SeratoCrate.encode(event: event))
     }
 
+    func testSavedWeddingEventInTemporaryDirectoryWhenRequested() throws {
+        guard let path = ProcessInfo.processInfo.environment["SETLIST_TEST_EVENTS_PATH"] else {
+            throw XCTSkip("Real event verification is explicitly enabled locally.")
+        }
+        let events = try JSONDecoder.setlist.decode([SetlistEvent].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let event = try XCTUnwrap(events.first { $0.name == "Wedding Test" })
+        let paths = event.requestSongs.compactMap { event.selectedTrackPaths[$0.id.uuidString] }
+        XCTAssertEqual(paths.count, 4)
+        XCTAssertEqual(event.requestSongs.count - paths.count, 1)
+        for path in paths { XCTAssertTrue(FileManager.default.fileExists(atPath: path), "A selected test file is unavailable") }
+
+        let crate = try SeratoCrate.createTemporaryTestCrate(event: event)
+        defer { try? FileManager.default.removeItem(at: crate.deletingLastPathComponent()) }
+        let records = try parse(Data(contentsOf: crate))
+        XCTAssertEqual(records.filter { $0.0 == "otrk" }.count, 4)
+        let decodedPaths = try records.filter { $0.0 == "otrk" }.map { record in
+            try XCTUnwrap(parse(record.1).first.flatMap { String(data: $0.1, encoding: .utf16BigEndian) })
+        }
+        XCTAssertEqual(decodedPaths, paths.map { String($0.dropFirst()) })
+    }
+
     private func parse(_ data: Data) throws -> [(String, Data)] {
         var records: [(String, Data)] = []
         var offset = 0
