@@ -60,9 +60,8 @@ struct MusicLocation: Identifiable, Codable, Hashable {
         defer { url.stopAccessingSecurityScopedResource() }
         do {
             bookmarkData = try url.bookmarkData(
-                // The app has a read-only user-selected-files entitlement. Marking the
-                // bookmark the same way prevents macOS from attempting to create a
-                // write-capable security scope.
+                // Exports need write access, but saved music locations are
+                // only used to read tracks. Keep their bookmarks read-only.
                 options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
@@ -86,8 +85,13 @@ final class MusicLocationStore: ObservableObject {
 
     func add(url: URL) throws {
         let location = try MusicLocation(url: url)
-        guard !locations.contains(where: { $0.path == location.path }) else { return }
-        let updatedLocations = locations + [location]
+        var updatedLocations = locations
+        if let index = updatedLocations.firstIndex(where: { $0.path == location.path }) {
+            // Choosing the same folder again renews an expired or inaccessible bookmark.
+            updatedLocations[index] = location
+        } else {
+            updatedLocations.append(location)
+        }
         do {
             try LocalStorage.save(updatedLocations, named: "music-locations.json")
         } catch {
