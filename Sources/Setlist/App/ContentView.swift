@@ -21,7 +21,9 @@ struct ContentView: View {
                     route = .matching(scanningEvent.id)
                 }
             } else if case let .matching(eventID) = route {
-                MatchingView(eventID: eventID)
+                MatchingView(eventID: eventID) {
+                    route = .event(eventID)
+                }
             } else if route == .musicLocations {
                 MusicLocationsView()
             } else if route == .eventsHome {

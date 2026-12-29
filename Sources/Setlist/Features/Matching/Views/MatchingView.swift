@@ -3,11 +3,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MatchingView: View {
+    private enum RequestFilter { case all, unresolved }
+
     @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var playback: PlaybackController
     let eventID: SetlistEvent.ID
+    let onBackToEvent: () -> Void
+    @State private var requestFilter = RequestFilter.unresolved
     @State private var selectedRequestID: RequestedSong.ID?
     @State private var candidates: [RequestedSong.ID: [TrackCandidate]] = [:]
     @State private var isLoading = true
@@ -17,20 +21,25 @@ struct MatchingView: View {
     @State private var crateName = ""
 
     private var event: SetlistEvent? { eventStore.events.first { $0.id == eventID } }
-    private var selectedRequest: RequestedSong? {
-        guard let event else { return nil }
-        return event.requestSongs.first { $0.id == selectedRequestID } ?? event.requestSongs.first
-    }
 
     var body: some View {
         Group {
             if let event {
+                let unresolved = MatchReviewQueue.unresolved(in: event)
+                let requests = requestFilter == .all || isLoading ? event.requestSongs : unresolved
+                let selected = requests.first { $0.id == selectedRequestID } ?? requests.first
                 HStack(spacing: 0) {
-                    requestList(event)
-                        .frame(width: 310)
+                    requestList(event, requests: requests, unresolvedCount: unresolved.count)
+                        .frame(width: 288)
                     Divider()
-                    candidatePanel(event)
+                    candidatePanel(event, request: selected)
                 }
+                .onChange(of: requests.map(\.id), initial: true) { _, ids in
+                    if !ids.contains(where: { $0 == selectedRequestID }) {
+                        selectedRequestID = ids.first
+                    }
+                }
+                .onChange(of: selectedRequestID) { errorMessage = nil }
             } else {
                 ContentUnavailableView("Event not found", systemImage: "calendar.badge.exclamationmark")
             }
@@ -62,202 +71,227 @@ struct MatchingView: View {
         }
     }
 
-    private func requestList(_ event: SetlistEvent) -> some View {
-        let canExport = !isLoading && chosenCount(event) > 0
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("REQUEST LIST").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                Text("\(event.requestSongs.count) songs · \(crateSummary(event))")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
-            .padding(.bottom, 12)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Button {
-                    crateName = event.crateName
-                    showCreateCrate = true
-                } label: {
-                    Label("Create Serato crate…", systemImage: "shippingbox")
-                        .frame(maxWidth: .infinity)
+    private func requestList(_ event: SetlistEvent, requests: [RequestedSong], unresolvedCount: Int) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
+                Button(action: onBackToEvent) {
+                    Label("Back to Event", systemImage: "chevron.left")
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!canExport)
-                Text("Quit Serato to create the crate directly.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 6)
+                .buttonStyle(.borderless)
+                .tint(.setlistBlue)
 
-                Button {
-                    exportM3U(event)
-                } label: {
-                    Label("Export M3U playlist…", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity)
+                Text("Match review").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("\(event.requestSongs.count - unresolvedCount) of \(event.requestSongs.count) selected")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if !event.requestSongs.isEmpty {
+                    ProgressView(value: Double(event.requestSongs.count - unresolvedCount), total: Double(event.requestSongs.count))
+                        .accessibilityLabel("Requests with a selected track")
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(!canExport)
-                Text("Serato can stay open. Import when ready.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Button("Recover interrupted crate…") { recoverSeratoCrate() }
-                    .buttonStyle(.link)
-                    .padding(.top, 6)
+                Picker("Filter requests", selection: $requestFilter) {
+                    Text("All \(event.requestSongs.count)").tag(RequestFilter.all)
+                    Text("Unresolved \(unresolvedCount)").tag(RequestFilter.unresolved)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .disabled(isLoading)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 16)
+            .padding(16)
+
             Divider()
-            List(selection: $selectedRequestID) {
-                ForEach(event.requestSongs) { request in
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(request.displayName).lineLimit(1)
-                        if isLoading {
-                            Text("Checking library…")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            statusLabel(status(for: request, event: event))
+            if requests.isEmpty && !isLoading {
+                Text(requestFilter == .unresolved ? "No unresolved requests" : "No requests in this event")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List(selection: $selectedRequestID) {
+                    ForEach(requests) { request in
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(request.displayName)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(2)
+                            if isLoading {
+                                Text("Checking library…").font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                statusLabel(for: request, event: event)
+                            }
                         }
+                        .padding(.vertical, 4)
+                        .tag(request.id)
                     }
-                    .padding(.vertical, 5)
-                    .tag(request.id)
                 }
+                .listStyle(.inset)
             }
-            .listStyle(.inset)
+
+            Divider()
+            exportActions(event)
         }
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    @ViewBuilder private func candidatePanel(_ event: SetlistEvent) -> some View {
-        if isLoading {
-            VStack(spacing: 14) {
-                ProgressView()
-                Text("Matching requests to your saved library index…").foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if let request = selectedRequest {
-            let matches = candidates[request.id] ?? []
-            VStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("CHOOSE TRACK VERSIONS").font(.headline).foregroundStyle(Color.setlistBlue)
-                    Text(event.selectedTrackPaths[request.id.uuidString] == nil ? "Possible matches." : "Setlist finds. You choose.")
-                        .font(.system(size: 38, weight: .bold, design: .rounded))
-                    Text(event.selectedTrackPaths[request.id.uuidString] == nil
-                         ? "These are suggestions only. This request remains Missing until you choose a version."
-                         : "Original or standard clean versions are selected automatically only when the match is highly confident.")
-                        .font(.title3).foregroundStyle(.secondary)
+    private func exportActions(_ event: SetlistEvent) -> some View {
+        let canExport = !isLoading && chosenCount(event) > 0
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 8) {
+                Button {
+                    crateName = event.crateName
+                    showCreateCrate = true
+                } label: {
+                    Label("Create Serato Crate…", systemImage: "shippingbox")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Quit Serato before creating a crate.")
 
-                    HStack {
+                Button {
+                    exportM3U(event)
+                } label: {
+                    Label("Export M3U…", systemImage: "square.and.arrow.up")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .help("Export a playlist while Serato stays open.")
+            }
+            .controlSize(.large)
+            .disabled(!canExport)
+
+            Button("Recover interrupted crate…") { recoverSeratoCrate() }
+                .buttonStyle(.link)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
+    private func candidatePanel(_ event: SetlistEvent, request: RequestedSong?) -> some View {
+        if isLoading {
+            ProgressView("Matching requests to your library…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let request {
+            let matches = candidates[request.id] ?? []
+            let chosenPath = event.selectedTrackPaths[request.id.uuidString]
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(request.displayName)
+                        .font(.title.bold())
+                        .accessibilityAddTraits(.isHeader)
+                        .textSelection(.enabled)
+                    if let notes = request.notes, !notes.isEmpty {
+                        Text(notes).foregroundStyle(.secondary)
+                    }
+                    HStack(alignment: .firstTextBaseline) {
+                        statusLabel(for: request, event: event)
                         Spacer()
-                        if event.selectedTrackPaths[request.id.uuidString] != nil {
-                            Button("Clear this track") {
-                                do {
-                                    try eventStore.clearTrackSelection(eventID: event.id, requestID: request.id)
-                                    errorMessage = nil
-                                } catch { errorMessage = "Setlist could not clear this track choice." }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                        if chosenPath != nil {
+                            Button("Clear Selection") { clearChoice(for: request) }
+                                .controlSize(.small)
                         }
                     }
+                    if let chosenPath, !matches.contains(where: { $0.track.path == chosenPath }) {
+                        Text("Selected file: \(URL(fileURLWithPath: chosenPath).lastPathComponent)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let errorMessage {
+                        Label(errorMessage, systemImage: "exclamationmark.circle")
+                            .font(.subheadline)
+                            .foregroundStyle(.red)
+                    }
                 }
-                .padding(.horizontal, SetlistTheme.contentPadding)
-                .padding(.top, SetlistTheme.contentPadding)
-                .padding(.bottom, 24)
+                .padding(24)
 
                 Divider()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 22) {
-
-                        if matches.isEmpty {
-                            ContentUnavailableView("Not in your library", systemImage: "magnifyingglass", description: Text("No local version reached Setlist’s confidence threshold. Keep it in Missing songs or search manually later."))
-                                .frame(maxWidth: .infinity, minHeight: 240)
-                        } else {
-                            VStack(spacing: 0) {
+                if matches.isEmpty {
+                    ContentUnavailableView(
+                        "No library suggestions",
+                        systemImage: "magnifyingglass",
+                        description: Text(chosenPath == nil
+                                          ? "This request will be skipped when you create a crate or export a playlist."
+                                          : "Your saved selection is still included in the export.")
+                    )
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            Text("Track versions (\(matches.count))")
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+                            LazyVStack(spacing: 0) {
                                 ForEach(matches) { candidate in
-                                    candidateRow(candidate, request: request, event: event)
+                                    TrackVersionRow(
+                                        candidate: candidate,
+                                        isChosen: chosenPath == candidate.track.path,
+                                        isPreviewing: playback.currentTrack?.path == candidate.track.path && playback.isPlaying,
+                                        preview: { playback.toggle(track: candidate.track, locations: musicLocationStore.locations) },
+                                        choose: { choose(candidate, for: request, event: event) }
+                                    )
                                     if candidate.id != matches.last?.id { Divider() }
                                 }
                             }
-                            .background(Color(nsColor: .controlBackgroundColor))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary).allowsHitTesting(false) }
                         }
-
-                        if let errorMessage { Text(errorMessage).foregroundStyle(.red) }
-                        Text("Choices save locally. Nothing is added to Serato until final crate creation.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        .padding(24)
+                        .frame(maxWidth: SetlistTheme.contentWidth, alignment: .leading)
                     }
-                    .padding(SetlistTheme.contentPadding)
-                    .frame(maxWidth: SetlistTheme.contentWidth, alignment: .leading)
+                    .id(request.id)
                 }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else if !event.requestSongs.isEmpty {
+            ContentUnavailableView {
+                Label("All requests are matched", systemImage: "checkmark.circle")
+            } description: {
+                Text("Create your Serato crate, export a playlist, or review your selections.")
+            } actions: {
+                Button("Show All Requests") { requestFilter = .all }
             }
         } else {
             ContentUnavailableView("No requests yet", systemImage: "music.note.list")
         }
     }
 
-    private func candidateRow(_ candidate: TrackCandidate, request: RequestedSong, event: SetlistEvent) -> some View {
-        let isChosen = event.selectedTrackPaths[request.id.uuidString] == candidate.track.path
-        let isPreviewing = playback.currentTrack?.path == candidate.track.path && playback.isPlaying
-        return HStack(spacing: 14) {
-            Button {
-                playback.toggle(track: candidate.track, locations: musicLocationStore.locations)
-            } label: {
-                PlayPauseIcon(isPlaying: isPreviewing, size: 13)
-                    .foregroundStyle(isPreviewing ? .white : Color.setlistBlue)
-                    .frame(width: 44, height: 44)
-                    .background(isPreviewing ? Color.setlistPreviewActive : Color.setlistBlue.opacity(0.08), in: Circle())
-                    .contentShape(Circle())
+    private func choose(_ candidate: TrackCandidate, for request: RequestedSong, event: SetlistEvent) {
+        do {
+            try eventStore.selectTrack(eventID: event.id, requestID: request.id, trackPath: candidate.track.path)
+            errorMessage = nil
+            if requestFilter == .unresolved {
+                selectedRequestID = MatchReviewQueue.next(after: request.id, in: MatchReviewQueue.unresolved(in: event))
             }
-            .buttonStyle(PreviewControlButtonStyle())
-            .contentShape(Circle())
-            .accessibilityLabel("Preview \(candidate.track.title)")
-
-            Button {
-                guard !isChosen else { return }
-                do {
-                    try eventStore.selectTrack(eventID: event.id, requestID: request.id, trackPath: candidate.track.path)
-                    errorMessage = nil
-                } catch { errorMessage = "Setlist could not save this track choice." }
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: isChosen ? "checkmark.circle.inset.filled" : "circle")
-                        .font(.title2).foregroundStyle(isChosen ? Color.setlistBlue : Color.secondary)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(candidate.track.artist.isEmpty ? candidate.track.title : "\(candidate.track.artist) — \(candidate.track.title)")
-                        .fontWeight(.semibold)
-                    Text("\(qualityText(candidate.track)) · \(durationText(candidate.track.duration)) · \(candidate.track.sourceFolder)")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !candidate.versionLabels.isEmpty {
-                        Text(candidate.versionLabels.map { $0.capitalized }.joined(separator: " · "))
-                            .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                    }
-                }
-                    Spacer()
-                    Text("\(candidate.confidence)%")
-                        .font(.headline).foregroundStyle(candidate.confidence >= 90 ? .green : .orange)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+        } catch {
+            errorMessage = "Setlist could not save this track choice."
         }
-        .padding(18)
-        .background(isChosen ? Color.setlistBlue.opacity(0.10) : .clear)
     }
 
-    private func status(for request: RequestedSong, event: SetlistEvent) -> RequestMatchStatus {
-        MatchEngine.status(for: request, event: event, candidates: candidates[request.id] ?? [])
+    private func clearChoice(for request: RequestedSong) {
+        do {
+            try eventStore.clearTrackSelection(eventID: eventID, requestID: request.id)
+            errorMessage = nil
+        } catch {
+            errorMessage = "Setlist could not clear this track choice."
+        }
     }
 
-    @ViewBuilder private func statusLabel(_ status: RequestMatchStatus) -> some View {
+    private func statusLabel(for request: RequestedSong, event: SetlistEvent) -> some View {
+        let matches = candidates[request.id] ?? []
+        let status = MatchEngine.status(for: request, event: event, candidates: matches)
+        let title: String
+        let symbol: String
+        let color: Color
         switch status {
-        case .autoMatched: Text("✓ Auto-matched").foregroundStyle(.green)
-        case .chosen: Text("✓ Version chosen").foregroundStyle(.green)
-        case .missing: Text("Missing track").foregroundStyle(.orange)
+        case .autoMatched:
+            (title, symbol, color) = ("Auto-matched", "checkmark.circle", .secondary)
+        case .chosen:
+            (title, symbol, color) = ("Version selected", "checkmark.circle.fill", .secondary)
+        case .missing where !matches.isEmpty:
+            (title, symbol, color) = ("Needs a version", "exclamationmark.circle", .orange)
+        case .missing:
+            (title, symbol, color) = ("No suggestions", "magnifyingglass", .secondary)
         }
+        return Label(title, systemImage: symbol)
+            .font(.caption)
+            .foregroundStyle(color)
     }
 
     private func chosenCount(_ event: SetlistEvent) -> Int {
@@ -447,26 +481,18 @@ struct MatchingView: View {
         try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: roots, expiredLocations: expired)
         try perform(roots)
     }
-    private func durationText(_ duration: TimeInterval?) -> String {
-        guard let duration else { return "Unknown duration" }
-        return Duration.seconds(duration).formatted(.time(pattern: .minuteSecond))
-    }
-
-    private func qualityText(_ track: LocalTrack) -> String {
-        guard let bitrate = track.bitrateKbps else { return "\(track.fileType) · Quality unknown" }
-        return "\(track.fileType) · ~\(bitrate) kbps"
-    }
-
     private func buildMatches() async {
         guard let event else { return }
         await trackIndexStore.loadSavedIndex()
-        selectedRequestID = selectedRequestID ?? event.requestSongs.first?.id
         let requests = event.requestSongs
         let catalog = await trackIndexStore.matchingCatalog()
         candidates = await Task.detached(priority: .userInitiated) {
             Dictionary(uniqueKeysWithValues: requests.map { ($0.id, catalog.candidates(for: $0)) })
         }.value
         applyConservativeAutoMatches(for: event)
+        if let current = self.event, MatchReviewQueue.unresolved(in: current).isEmpty {
+            requestFilter = .all
+        }
         isLoading = false
     }
 
