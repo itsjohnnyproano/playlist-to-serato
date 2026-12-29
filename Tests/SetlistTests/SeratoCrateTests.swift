@@ -141,6 +141,34 @@ final class SeratoCrateTests: XCTestCase {
         XCTAssertThrowsError(try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: []))
     }
 
+    func testOverlappingExpiredLocationOnlyBlocksUncoveredTracks() throws {
+        let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let child = parent.appendingPathComponent("DJ")
+        try FileManager.default.createDirectory(at: child, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let sibling = parent.appendingPathComponent("DJ Extras")
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: false)
+        let first = child.appendingPathComponent("one.mp3")
+        let second = sibling.appendingPathComponent("two.mp3")
+        try Data().write(to: first, options: .withoutOverwriting)
+        try Data().write(to: second, options: .withoutOverwriting)
+        let songs = [RequestedSong(artist: "A", title: "One"), RequestedSong(artist: "B", title: "Two")]
+        var event = SetlistEvent(name: "Mix", requestSongs: songs)
+        event.selectedTrackPaths[songs[0].id.uuidString] = first.path
+        let expiredParent = [(parent.standardizedFileURL.path, "Music")]
+        let expiredChild = [(child.standardizedFileURL.path, "DJ")]
+        XCTAssertNoThrow(try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: [child], expiredLocations: expiredParent))
+        XCTAssertNoThrow(try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: [parent], expiredLocations: expiredChild))
+
+        event.selectedTrackPaths[songs[1].id.uuidString] = second.path
+        XCTAssertThrowsError(try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: [child], expiredLocations: expiredParent)) {
+            XCTAssertEqual($0 as? SeratoCrate.Error, .expiredMusicLocation("Music"))
+        }
+        XCTAssertThrowsError(try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: [child], expiredLocations: expiredChild)) {
+            XCTAssertEqual($0 as? SeratoCrate.Error, .unapprovedTrack)
+        }
+    }
+
     func testDuplicateNamesNeverOverwriteAndRunningSeratoBlocksWrite() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -256,7 +284,7 @@ final class SeratoCrateTests: XCTestCase {
         let evidence = stage.appendingPathComponent("crate.tmp")
         try Data("previous".utf8).write(to: evidence)
         XCTAssertThrowsError(try writer.writeNew(data: Data("new".utf8), name: "Test", directory: directory)) { error in
-            XCTAssertEqual(error as? SeratoCrate.Error, .interruptedCreation(directory.path))
+            XCTAssertEqual(error as? SeratoCrate.Error, .interruptedCreation(directory.standardizedFileURL.path))
         }
         XCTAssertEqual(try Data(contentsOf: evidence), Data("previous".utf8))
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.appendingPathComponent("Test.crate").path))

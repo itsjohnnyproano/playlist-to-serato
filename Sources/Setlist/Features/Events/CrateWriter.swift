@@ -54,6 +54,7 @@ struct CrateWriter {
     let journalDirectory: URL
     var checkRunning: () -> Bool
     var validateEnvironment: () throws -> Void = {}
+    var synchronizeDestination: (Int32) throws -> Void = fullSync
 
     private var journal: URL { journalDirectory.appendingPathComponent("pending.json") }
 
@@ -87,7 +88,7 @@ struct CrateWriter {
         }
     }
 
-    private func save(_ record: Record, replacing previous: Record?) throws {
+    private func save(_ record: Record, replacing previous: Record?, journalFD: Int32) throws {
         guard try pending() == previous else { throw Error.recoveryRequired }
         let payload = try JSONEncoder().encode(record)
         let envelope = Envelope(payload: payload, digest: Data(SHA256.hash(data: payload)))
@@ -95,17 +96,19 @@ struct CrateWriter {
         let handle = try FileHandle(forWritingTo: journal)
         defer { try? handle.close() }
         try handle.synchronize()
+        // Atomic replacement changes the directory entry as well as the file.
+        try fullSync(journalFD)
     }
 
     // A second window or process must not replay an old confirmation while
     // another writer is staging. The kernel releases the lock on process exit.
-    private func locked<T>(_ action: () throws -> T) throws -> T {
+    private func locked<T>(_ action: (Int32) throws -> T) throws -> T {
         try FileManager.default.createDirectory(at: journalDirectory, withIntermediateDirectories: true)
         let fd = open(journalDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
         guard fd >= 0 else { throw posixError() }
         defer { close(fd) }
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw Error.writerBusy }
-        return try action()
+        return try action(fd)
     }
 
     private func check() throws {
@@ -126,7 +129,7 @@ struct CrateWriter {
     }
 
     func writeNewParts(_ parts: [(Data, URL)], name: String, collisionDirectories: [URL]? = nil) throws -> [URL] {
-        try locked {
+        try locked { journalFD in
             try check()
             guard try pending() == nil else { throw Error.recoveryRequired }
             let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -146,14 +149,14 @@ struct CrateWriter {
             })
             try check()
             guard !conflict(filename, in: try names(in: search)) else { throw Error.crateNameChanged }
-            try save(record, replacing: nil)
+            try save(record, replacing: nil, journalFD: journalFD)
             for index in parts.indices {
                 try check()
                 let folder = folders[index]
                 try folder.validate(record.parts[index])
                 let previous = record
                 record.parts[index].file = try folder.stage(parts[index].0, as: record.draft)
-                try save(record, replacing: previous)
+                try save(record, replacing: previous, journalFD: journalFD)
 
                 // Exercise the exact no-replace operation on every filesystem
                 // before publishing anywhere. Some exFAT drivers reject it.
@@ -164,10 +167,18 @@ struct CrateWriter {
                 try folder.rename(record.draft, to: record.stage)
             }
             try check()
+            // Until every staged part is verified, recovery can safely clear
+            // the remaining temporary files if a drive loses a stage.
+            for (part, folder) in zip(record.parts, folders) {
+                try folder.validate(part)
+                try synchronizeDestination(folder.fd)
+                guard try folder.verify(record.stage, part: part) else { throw Error.unverified(part.path) }
+                try folder.checkCompanion(of: filename)
+            }
             try verifyNames(record, search: search, published: [])
             let prepared = record
             record.ready = true
-            try save(record, replacing: prepared)
+            try save(record, replacing: prepared, journalFD: journalFD)
             return try finish(record, folders: folders, search: search)
         }
     }
@@ -175,9 +186,10 @@ struct CrateWriter {
     /// The UI supplies freshly authorized destinations. Never construct a
     /// filesystem URL from a path in the recovery record.
     func recover(_ record: Record, destinations: [URL], collisionDirectories: [URL]) throws -> [URL] {
-        try locked {
+        try locked { journalFD in
             try check()
             guard try pending() == record else { throw Error.recoveryRequired }
+            try fullSync(journalFD)
             let search = collisionDirectories.map(\.standardizedFileURL)
             let approved = destinations.map(\.standardizedFileURL)
             let folders = try record.parts.map { part in
@@ -216,6 +228,7 @@ struct CrateWriter {
                     published.insert(part.path)
                 }
             }
+            if next == nil { try flushAndVerify(record, folders: folders) }
             if record.ready { try verifyNames(record, search: search, published: published) }
             guard !checkRunning() else { throw Error.seratoRunning }
             guard let next else {
@@ -231,6 +244,27 @@ struct CrateWriter {
             }
         }
         throw Error.recoveryRequired
+    }
+
+    // Recovery can start after the last rename but before any directory was
+    // flushed. Keep the journal until all drives confirm the changes.
+    private func flushAndVerify(_ record: Record, folders: [Folder]) throws {
+        for folder in folders {
+            if record.ready {
+                try synchronizeDestination(folder.fd)
+            } else if fsync(folder.fd) != 0 {
+                throw posixError()
+            }
+        }
+        try check()
+        for (part, folder) in zip(record.parts, folders) {
+            try folder.validate(part)
+            if record.ready {
+                guard try folder.verify(record.filename, part: part) else { throw Error.unverified(part.path) }
+            } else if try folder.verify(record.stage, part: part) || folder.verify(record.draft, part: part) {
+                throw Error.unverified(part.path)
+            }
+        }
     }
 
     private func names(in directories: [URL], allowing record: Record? = nil, published: Set<String> = []) throws -> [String] {
@@ -280,6 +314,12 @@ private func posixError() -> POSIXError {
     POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
 }
 
+// On macOS F_FULLFSYNC requests a device cache flush in addition to fsync.
+// Never acknowledge a published crate if a participating drive rejects it.
+private func fullSync(_ fd: Int32) throws {
+    guard fcntl(fd, F_FULLFSYNC) == 0 else { throw posixError() }
+}
+
 // Pin the authorized directory across validation and rename, including if
 // its path is replaced or the mount point is reused.
 private final class Folder {
@@ -289,7 +329,7 @@ private final class Folder {
     let url: URL
     let volume: String
     let identity: Record.Identity
-    private let fd: Int32
+    let fd: Int32
 
     init(_ url: URL) throws {
         guard let uuid = try? url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString,

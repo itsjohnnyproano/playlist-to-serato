@@ -107,13 +107,25 @@ enum SeratoCrate {
         return expected
     }
 
-    static func validateApprovedTracks(event: SetlistEvent, approvedRoots: [URL]) throws {
+    static func containsTrack(_ path: String, under root: String) -> Bool {
+        root == "/" || path == root || path.hasPrefix(root + "/")
+    }
+
+    static func validateApprovedTracks(
+        event: SetlistEvent,
+        approvedRoots: [URL],
+        expiredLocations: [(path: String, name: String)] = []
+    ) throws {
         let roots = approvedRoots.map { $0.resolvingSymlinksInPath().standardizedFileURL.path }
         for path in selectedPaths(event: event) {
-            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
-            guard roots.contains(where: { root in
-                root == "/" || resolved == root || resolved.hasPrefix(root + "/")
-            }) else { throw Error.unapprovedTrack }
+            let file = URL(fileURLWithPath: path)
+            let resolved = file.resolvingSymlinksInPath().standardizedFileURL.path
+            if roots.contains(where: { containsTrack(resolved, under: $0) }) { continue }
+            // Expired bookmarks only inform the error. They never grant access.
+            if let expired = expiredLocations.first(where: { containsTrack(file.standardizedFileURL.path, under: $0.path) }) {
+                throw Error.expiredMusicLocation(expired.name)
+            }
+            throw Error.unapprovedTrack
         }
     }
 

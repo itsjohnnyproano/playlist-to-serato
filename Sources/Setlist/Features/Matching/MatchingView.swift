@@ -278,7 +278,6 @@ struct MatchingView: View {
                 throw SeratoCrate.Error.recoveryRequired
             }
             try withApprovedLocations(for: event) { approvedRoots in
-                try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: approvedRoots)
                 let groups = try SeratoCrate.planVolumes(event: event, volumeForPath: SeratoCrate.mountedVolume)
                 try withCrateFolders(volumes: volumes, targets: groups.map(\.root)) { destinations, search in
                     let result = try SeratoCrate.create(event: event, name: crateName, destinations: destinations,
@@ -398,8 +397,7 @@ struct MatchingView: View {
 
     private func exportM3U(_ event: SetlistEvent) {
         do {
-          try withApprovedLocations(for: event) { approvedRoots in
-            try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: approvedRoots)
+          try withApprovedLocations(for: event) { _ in
             try SeratoCrate.validateTracks(event: event)
             let data = try M3UPlaylist.encode(event: event)
             let panel = NSSavePanel()
@@ -423,9 +421,10 @@ struct MatchingView: View {
         var scoped: [URL] = []
         defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
         var roots: [URL] = []
+        var expired: [(path: String, name: String)] = []
         for location in musicLocationStore.locations {
             let root = URL(fileURLWithPath: location.path, isDirectory: true).standardizedFileURL.path
-            guard paths.contains(where: { root == "/" || $0 == root || $0.hasPrefix(root + "/") }) else { continue }
+            guard paths.contains(where: { SeratoCrate.containsTrack($0, under: root) }) else { continue }
 #if DEBUG
             // Debug builds run outside the sandbox, so previously approved paths
             // do not require a bookmark tied to a different signed build.
@@ -434,7 +433,10 @@ struct MatchingView: View {
             if location.usesSecurityScope {
                 var stale = false
                 guard let url = try? URL(resolvingBookmarkData: location.bookmarkData, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale),
-                      !stale, url.startAccessingSecurityScopedResource() else { throw SeratoCrate.Error.expiredMusicLocation(location.displayName) }
+                      !stale, url.startAccessingSecurityScopedResource() else {
+                    expired.append((root, location.displayName))
+                    continue
+                }
                 scoped.append(url)
                 roots.append(url)
             } else {
@@ -442,6 +444,7 @@ struct MatchingView: View {
             }
 #endif
         }
+        try SeratoCrate.validateApprovedTracks(event: event, approvedRoots: roots, expiredLocations: expired)
         try perform(roots)
     }
     private func durationText(_ duration: TimeInterval?) -> String {

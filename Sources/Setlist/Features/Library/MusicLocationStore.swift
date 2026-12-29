@@ -60,9 +60,8 @@ struct MusicLocation: Identifiable, Codable, Hashable {
         defer { url.stopAccessingSecurityScopedResource() }
         do {
             bookmarkData = try url.bookmarkData(
-                // The app has a read-only user-selected-files entitlement. Marking the
-                // bookmark the same way prevents macOS from attempting to create a
-                // write-capable security scope.
+                // Exports need write access, but saved music locations are
+                // only used to read tracks. Keep their bookmarks read-only.
                 options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil

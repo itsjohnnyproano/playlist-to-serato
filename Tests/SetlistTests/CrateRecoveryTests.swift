@@ -65,6 +65,24 @@ final class CrateRecoveryTests: XCTestCase {
         for folder in folders { XCTAssertTrue(try manager.contentsOfDirectory(atPath: folder.path).isEmpty) }
     }
 
+    func testStageLostBeforePublicationLeavesPreparationRecoverable() throws {
+        var active = writer
+        var removed = false
+        active.validateEnvironment = { [self] in
+            guard !removed, let record = try writer.pending(), !record.ready,
+                  folders.allSatisfy({ exists($0.appendingPathComponent(record.stage)) }) else { return }
+            try manager.removeItem(at: folders[2].appendingPathComponent(record.stage))
+            removed = true
+        }
+        XCTAssertThrowsError(try active.writeNewParts(parts, name: "Fiesta"))
+        XCTAssertTrue(removed)
+        let record = try XCTUnwrap(writer.pending())
+        XCTAssertFalse(record.ready)
+        XCTAssertEqual(try recover(record), [])
+        XCTAssertNil(try writer.pending())
+        for folder in folders { XCTAssertTrue(try manager.contentsOfDirectory(atPath: folder.path).isEmpty) }
+    }
+
     func testPreparationCleanupCanItselfBeInterruptedAndNeverTouchesPublicNames() throws {
         let record = try interrupt { $0.parts.filter { $0.file != nil }.count == 2 }
         let stage = folders[0].appendingPathComponent(record.stage)
@@ -100,7 +118,7 @@ final class CrateRecoveryTests: XCTestCase {
         interrupted.checkRunning = { [self] in exists(target(2)) }
         XCTAssertThrowsError(try recover(record, using: interrupted))
         let original = try manager.attributesOfItem(atPath: target(0).path)[.systemFileNumber] as? NSNumber
-        XCTAssertEqual(try recover(XCTUnwrap(writer.pending())), folders.indices.map(target))
+        XCTAssertEqual(try recover(XCTUnwrap(writer.pending())), folders.indices.map { target($0).standardizedFileURL })
         XCTAssertEqual(try manager.attributesOfItem(atPath: target(0).path)[.systemFileNumber] as? NSNumber, original)
         try assertFinished(record)
     }
@@ -123,6 +141,49 @@ final class CrateRecoveryTests: XCTestCase {
         let record = try afterPublishing(1)
         try recover(record)
         try assertFinished(record)
+    }
+
+    func testDirectorySyncFailureRetainsJournalAndRecoveryFlushesEveryPublishedFolder() throws {
+        var active = writer
+        let sync = active.synchronizeDestination
+        var publishedSyncs = 0
+        active.synchronizeDestination = { [self] fd in
+            if folders.indices.allSatisfy({ exists(target($0)) }) {
+                publishedSyncs += 1
+                if publishedSyncs == 2 { throw POSIXError(.EIO) }
+            }
+            try sync(fd)
+        }
+        XCTAssertThrowsError(try active.writeNewParts(parts, name: "Fiesta")) {
+            XCTAssertEqual(($0 as? POSIXError)?.code, .EIO)
+        }
+        let record = try XCTUnwrap(writer.pending())
+        XCTAssertTrue(record.ready)
+        XCTAssertEqual(publishedSyncs, 2)
+
+        var restarted = writer
+        var flushed: Set<ino_t> = []
+        restarted.synchronizeDestination = { [self] fd in
+            XCTAssertEqual(try writer.pending(), record)
+            var info = stat()
+            XCTAssertEqual(fstat(fd, &info), 0)
+            flushed.insert(info.st_ino)
+            try sync(fd)
+        }
+        try recover(record, using: restarted)
+        XCTAssertEqual(flushed, Set(record.parts.map { $0.directory.inode }))
+        try assertFinished(record)
+    }
+
+    func testStagingSyncFailureDoesNotPublishAnyParts() throws {
+        var active = writer
+        active.synchronizeDestination = { _ in throw POSIXError(.EIO) }
+        XCTAssertThrowsError(try active.writeNewParts(parts, name: "Fiesta"))
+        let record = try XCTUnwrap(writer.pending())
+        XCTAssertFalse(record.ready)
+        for index in folders.indices { XCTAssertFalse(exists(target(index))) }
+        XCTAssertEqual(try recover(record), [])
+        XCTAssertNil(try writer.pending())
     }
 
     func testDisconnectedDriveAndReplacementFolderBlockAllProgress() throws {
