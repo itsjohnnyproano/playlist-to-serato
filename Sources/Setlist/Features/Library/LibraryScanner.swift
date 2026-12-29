@@ -74,7 +74,9 @@ enum LibraryScanner {
     }
 
     private static func resolve(_ locations: [MusicLocation]) throws -> [ResolvedLocation] {
-        try locations.map { location in
+        var resolved: [ResolvedLocation] = []
+        do {
+          for location in locations {
             var isStale = false
             let url = try URL(
                 resolvingBookmarkData: location.bookmarkData,
@@ -90,7 +92,12 @@ enum LibraryScanner {
                     throw LibraryScannerError.reapproveLocation(location.displayName)
                 }
             }
-            return ResolvedLocation(url: url, usesSecurityScope: location.usesSecurityScope)
+            resolved.append(ResolvedLocation(url: url, usesSecurityScope: location.usesSecurityScope))
+          }
+          return resolved
+        } catch {
+            resolved.forEach { $0.stopAccessing() }
+            throw error
         }
     }
 
