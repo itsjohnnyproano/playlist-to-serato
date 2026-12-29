@@ -22,6 +22,17 @@ Setlist keeps one pending export in `Setlist/Crate Recovery/pending.json` in the
 
 If verification fails, keep the recovery record and all files for manual review. Press Command-Shift-Period in Finder to see hidden files. A legacy `.setlist-` folder, a draft interrupted before its identity was saved, a changed file or a conflicting crate cannot be resolved safely by filename alone.
 
+## Project layout
+
+Xcode mirrors the folders under `Sources/Setlist`. Add Swift files in the folder that owns the behavior. Xcode and Swift Package Manager discover them automatically.
+
+- **App** contains the entry point, navigation, sidebar and root view.
+- **Features** groups Events, Library, Matching and Playback. Keep each feature’s views, models, stores and services together. Add a view model when a screen needs its own presentation logic.
+- **Core** contains local storage and the Serato and M3U integrations.
+- **Shared** contains the theme and UI components used by multiple features.
+
+Keep feature-specific components with their feature until a second feature uses them. Tests live in `Tests/SetlistTests` and run through Swift Package Manager.
+
 ## Open and run
 
 Open `Setlist.xcodeproj` in Xcode 26, select the Setlist scheme and My Mac, then run it. The minimum deployment target is macOS 14.

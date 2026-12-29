@@ -1,0 +1,119 @@
+import SwiftUI
+
+struct MusicLocationsView: View {
+    @EnvironmentObject private var musicLocationStore: MusicLocationStore
+    @EnvironmentObject private var trackIndexStore: TrackIndexStore
+    @State private var errorMessage: String?
+    @State private var indexRefreshNeeded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("LIBRARY SETUP")
+                    .font(.headline)
+                    .foregroundStyle(Color.setlistBlue)
+                Text("Your music stays in your hands.")
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                Text("Choose only the folders or drives Setlist may scan. Nothing is scanned until you start a library check.")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
+
+            GroupBox("Approved music locations") {
+                if musicLocationStore.locations.isEmpty {
+                    ContentUnavailableView(
+                        "No locations approved",
+                        systemImage: "folder.badge.plus",
+                        description: Text("Add your main music folder or an external drive when you’re ready."))
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(musicLocationStore.locations) { location in
+                            HStack(spacing: 12) {
+                                Image(systemName: "folder.fill")
+                                    .foregroundStyle(Color.setlistBlue)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(location.displayName).fontWeight(.semibold)
+                                    Text(location.path)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Button("Remove", role: .destructive) {
+                                    do {
+                                        try trackIndexStore.invalidate()
+                                        try musicLocationStore.remove(location)
+                                        indexRefreshNeeded = true
+                                    } catch {
+                                        errorMessage = "Setlist could not remove this approved location."
+                                    }
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.vertical, 12)
+                            if location.id != musicLocationStore.locations.last?.id { Divider() }
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+            }
+
+            HStack {
+                Label("Setlist will never move, rename, edit, or delete a music file.", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Spacer()
+                if !trackIndexStore.tracks.isEmpty {
+                    Button("Re-index library") {
+                        do {
+                            try trackIndexStore.invalidate()
+                            indexRefreshNeeded = true
+                            errorMessage = nil
+                        } catch {
+                            errorMessage = "Setlist could not prepare the library for a fresh index."
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                Button("Add music folder…") { chooseFolder() }
+                    .buttonStyle(.borderedProminent)
+            }
+
+            if indexRefreshNeeded {
+                Label("Library re-index is ready. Open an event and choose “Check my library” to start the read-only scan.", systemImage: "arrow.clockwise.circle.fill")
+                    .font(.callout)
+                    .foregroundStyle(Color.setlistBlue)
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .foregroundStyle(.red)
+            }
+            Spacer()
+        }
+        .padding(48)
+        .frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a music folder"
+        panel.message = "Setlist will only scan folders you approve."
+        panel.prompt = "Approve folder"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = false
+
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try trackIndexStore.invalidate()
+            try musicLocationStore.add(url: url)
+            indexRefreshNeeded = true
+            errorMessage = nil
+        } catch {
+            errorMessage = "Setlist could not save access to this folder: \(error.localizedDescription)"
+        }
+    }
+}
