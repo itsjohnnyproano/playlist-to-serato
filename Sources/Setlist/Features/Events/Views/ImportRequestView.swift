@@ -10,6 +10,7 @@ struct ImportRequestView: View {
     @State private var hasDate = false
     @State private var date = Date()
     @State private var source: RequestSource = .paste
+    @State private var csvDraft = CSVRequestImportView.Draft()
     @State private var requestText = ""
     @State private var confirmation: String?
     @State private var errorMessage: String?
@@ -25,7 +26,7 @@ struct ImportRequestView: View {
         _name = State(initialValue: event?.name ?? "")
         _hasDate = State(initialValue: event?.date != nil)
         _date = State(initialValue: event?.date ?? .now)
-        _requestText = State(initialValue: event?.requestSongs.map(\.displayName).joined(separator: "\n") ?? "")
+        _requestText = State(initialValue: Self.editorText(for: event))
     }
 
     var body: some View {
@@ -88,12 +89,13 @@ struct ImportRequestView: View {
                     Button(existingEvent == nil ? "Save event" : "Save changes") {
                         save()
                     }
+                    .disabled(!canSave)
                     Button("Check my library") {
                         guard let event = save() else { return }
                         onCheckLibrary(event)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(!canSave)
                 }
                 if let confirmation {
                     Text(confirmation)
@@ -128,7 +130,9 @@ struct ImportRequestView: View {
             }
             .frame(maxHeight: .infinity)
             .layoutPriority(1)
-        case .spotify, .appleMusic, .spreadsheet:
+        case .spreadsheet:
+            CSVRequestImportView(draft: $csvDraft)
+        case .spotify, .appleMusic:
             ContentUnavailableView(
                 "Coming in a later build",
                 systemImage: source.systemImage,
@@ -137,10 +141,28 @@ struct ImportRequestView: View {
         }
     }
 
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (source != .spreadsheet || csvDraft.confirmedSongs != nil)
+    }
+
+    private static func editorText(for event: SetlistEvent?) -> String {
+        event?.requestSongs.map(\.displayName).joined(separator: "\n") ?? ""
+    }
+
     @discardableResult
     private func save() -> SetlistEvent? {
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let parsedSongs = source == .paste ? RequestParser.parse(requestText) : existingEvent?.requestSongs ?? []
+        guard canSave else { return nil }
+        let parsedSongs: [RequestedSong]
+        switch source {
+        case .spreadsheet:
+            guard let confirmed = csvDraft.confirmedSongs else { return nil }
+            parsedSongs = confirmed
+        case .paste where requestText != Self.editorText(for: existingEvent):
+            parsedSongs = RequestParser.parse(requestText)
+        default:
+            parsedSongs = existingEvent?.requestSongs ?? []
+        }
         let songs = RequestParser.reconcile(parsedSongs, against: existingEvent?.requestSongs ?? [])
         let activeRequestIDs = Set(songs.map { $0.id.uuidString })
         let event = SetlistEvent(
@@ -176,7 +198,7 @@ private enum RequestSource: CaseIterable, Identifiable {
         case .paste: "Paste text"
         case .spotify: "Spotify playlist"
         case .appleMusic: "Apple Music"
-        case .spreadsheet: "Spreadsheet / CSV"
+        case .spreadsheet: "CSV file"
         }
     }
     var systemImage: String {
