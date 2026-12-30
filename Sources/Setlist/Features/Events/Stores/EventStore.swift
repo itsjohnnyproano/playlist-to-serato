@@ -25,10 +25,11 @@ final class EventStore: ObservableObject {
         events = updatedEvents
     }
 
-    func selectTrack(eventID: SetlistEvent.ID, requestID: RequestedSong.ID, trackPath: String) throws {
+    func selectTrack(eventID: SetlistEvent.ID, requestID: RequestedSong.ID, trackPath: String, substituteName: String? = nil) throws {
         guard let index = events.firstIndex(where: { $0.id == eventID }) else { return }
         var event = events[index]
         event.selectedTrackPaths[requestID.uuidString] = trackPath
+        event.substituteNames[requestID.uuidString] = substituteName
         event.autoMatchedRequestIDs.remove(requestID.uuidString)
         try save(event)
     }
@@ -59,6 +60,7 @@ final class EventStore: ObservableObject {
         guard let index = events.firstIndex(where: { $0.id == eventID }) else { return }
         var event = events[index]
         event.selectedTrackPaths.removeValue(forKey: requestID.uuidString)
+        event.substituteNames.removeValue(forKey: requestID.uuidString)
         event.autoMatchedRequestIDs.remove(requestID.uuidString)
         try save(event)
     }

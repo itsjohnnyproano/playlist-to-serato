@@ -193,6 +193,7 @@ struct MatchCatalog: Sendable {
         let titleTokens: Set<String>
         let combinedTokens: Set<String>
         let versionLabels: [String]
+        let searchText: String
     }
 
     let documents: [Document]
@@ -207,13 +208,53 @@ struct MatchCatalog: Sendable {
             let artistTokens = MatchEngine.tokens(track.artist)
             let titleTokens = MatchEngine.identityTitleTokens(for: track.title)
             let combinedTokens = artistTokens.union(titleTokens)
-            let document = Document(track: track, artistTokens: artistTokens, titleTokens: titleTokens, combinedTokens: combinedTokens, versionLabels: MatchEngine.versionLabels(for: track))
+            let filename = URL(fileURLWithPath: track.path).deletingPathExtension().lastPathComponent
+            let searchText = Self.normalizeSearchText([track.artist, track.title, filename].joined(separator: " "))
+            let document = Document(track: track, artistTokens: artistTokens, titleTokens: titleTokens, combinedTokens: combinedTokens, versionLabels: MatchEngine.versionLabels(for: track), searchText: searchText)
             let index = documents.count
             documents.append(document)
             for token in combinedTokens { tokenIndex[token, default: []].append(index) }
         }
         self.documents = documents
         self.tokenIndex = tokenIndex
+    }
+
+    /// Manual search uses the full index without the request matcher's confidence threshold.
+    func search(_ query: String, limit: Int = 100) throws -> (results: [Document], hasMore: Bool) {
+        let terms = Self.normalizeSearchText(query).split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty, limit > 0 else { return ([], false) }
+
+        var results: [Document] = []
+        for document in documents {
+            try Task.checkCancellation()
+            if terms.allSatisfy({ document.searchText.contains($0) }) {
+                if results.count == limit { return (results, true) }
+                results.append(document)
+            }
+        }
+        return (results, false)
+    }
+
+    static func verifiesSameSong(_ result: Document, for request: RequestedSong) -> Bool {
+        let artist = MatchEngine.tokens(request.artist)
+        let unnumberedTitle = request.title.replacingOccurrences(
+            of: #"^\s*\d+[.)]?\s+"#, with: "", options: .regularExpression
+        )
+        let title = MatchEngine.identityTitleTokens(for: request.title)
+        guard !result.titleTokens.isEmpty, !result.artistTokens.isEmpty else { return false }
+
+        if artist.isEmpty {
+            let pasted = MatchEngine.identityTitleTokens(for: unnumberedTitle)
+            return pasted == result.combinedTokens && pasted != result.titleTokens
+        }
+
+        let pasted = MatchEngine.identityTitleTokens(for: unnumberedTitle)
+        return artist == result.artistTokens && (title == result.titleTokens || pasted == result.titleTokens)
+            || artist == result.titleTokens && (title == result.artistTokens || pasted == result.artistTokens)
+    }
+
+    private static func normalizeSearchText(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
     func candidates(for request: RequestedSong, limit: Int? = nil) -> [TrackCandidate] {

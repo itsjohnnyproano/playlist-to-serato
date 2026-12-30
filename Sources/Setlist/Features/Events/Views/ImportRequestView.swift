@@ -150,6 +150,7 @@ struct ImportRequestView: View {
             requestSongs: songs,
             selectedTrackPaths: (existingEvent?.selectedTrackPaths ?? [:]).filter { activeRequestIDs.contains($0.key) },
             autoMatchedRequestIDs: (existingEvent?.autoMatchedRequestIDs ?? []).intersection(activeRequestIDs),
+            substituteNames: (existingEvent?.substituteNames ?? [:]).filter { activeRequestIDs.contains($0.key) },
             createdAt: existingEvent?.createdAt ?? .now
         )
         do {

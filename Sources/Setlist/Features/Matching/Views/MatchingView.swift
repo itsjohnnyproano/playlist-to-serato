@@ -13,6 +13,7 @@ struct MatchingView: View {
     let onBackToEvent: () -> Void
     @State private var requestFilter = RequestFilter.unresolved
     @State private var selectedRequestID: RequestedSong.ID?
+    @State private var catalog: MatchCatalog?
     @State private var candidates: [RequestedSong.ID: [TrackCandidate]] = [:]
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -45,6 +46,7 @@ struct MatchingView: View {
             }
         }
         .task { await buildMatches() }
+        .onDisappear { playback.stop() }
         .safeAreaInset(edge: .bottom, spacing: 0) { PlaybackBar() }
         .alert("Create Serato crate", isPresented: $showCreateCrate) {
             TextField("Crate name", text: $crateName)
@@ -188,7 +190,10 @@ struct MatchingView: View {
                                 .controlSize(.small)
                         }
                     }
-                    if let chosenPath, !matches.contains(where: { $0.track.path == chosenPath }) {
+                    if let substituteName = event.substituteNames[request.id.uuidString] {
+                        Text("Playing instead: \(substituteName)")
+                            .font(.subheadline.weight(.semibold))
+                    } else if let chosenPath, !matches.contains(where: { $0.track.path == chosenPath }) {
                         Text("Selected file: \(URL(fileURLWithPath: chosenPath).lastPathComponent)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -203,37 +208,9 @@ struct MatchingView: View {
 
                 Divider()
 
-                if matches.isEmpty {
-                    ContentUnavailableView(
-                        "No library suggestions",
-                        systemImage: "magnifyingglass",
-                        description: Text(chosenPath == nil
-                                          ? "This request will be skipped when you create a crate or export a playlist."
-                                          : "Your saved selection is still included in the export.")
-                    )
-                } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 10) {
-                            Text("Track versions (\(matches.count))")
-                                .font(.headline)
-                                .accessibilityAddTraits(.isHeader)
-                            LazyVStack(spacing: 0) {
-                                ForEach(matches) { candidate in
-                                    TrackVersionRow(
-                                        candidate: candidate,
-                                        isChosen: chosenPath == candidate.track.path,
-                                        isPreviewing: playback.currentTrack?.path == candidate.track.path && playback.isPlaying,
-                                        preview: { playback.toggle(track: candidate.track, locations: musicLocationStore.locations) },
-                                        choose: { choose(candidate, for: request, event: event) }
-                                    )
-                                    if candidate.id != matches.last?.id { Divider() }
-                                }
-                            }
-                            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary).allowsHitTesting(false) }
-                        }
-                        .padding(24)
-                        .frame(maxWidth: SetlistTheme.contentWidth, alignment: .leading)
+                if let catalog {
+                    MatchRequestTracksView(request: request, catalog: catalog, suggestions: matches, chosenPath: chosenPath) { track, isSubstitute in
+                        choose(track, for: request, event: event, isSubstitute: isSubstitute)
                     }
                     .id(request.id)
                 }
@@ -252,9 +229,11 @@ struct MatchingView: View {
         }
     }
 
-    private func choose(_ candidate: TrackCandidate, for request: RequestedSong, event: SetlistEvent) {
+    private func choose(_ track: LocalTrack, for request: RequestedSong, event: SetlistEvent, isSubstitute: Bool) {
+        let name = track.artist.isEmpty ? track.title : "\(track.title) — \(track.artist)"
         do {
-            try eventStore.selectTrack(eventID: event.id, requestID: request.id, trackPath: candidate.track.path)
+            try eventStore.selectTrack(eventID: event.id, requestID: request.id, trackPath: track.path,
+                                       substituteName: isSubstitute ? name : nil)
             errorMessage = nil
             if requestFilter == .unresolved {
                 selectedRequestID = MatchReviewQueue.next(after: request.id, in: MatchReviewQueue.unresolved(in: event))
@@ -274,6 +253,11 @@ struct MatchingView: View {
     }
 
     private func statusLabel(for request: RequestedSong, event: SetlistEvent) -> some View {
+        if event.substituteNames[request.id.uuidString] != nil {
+            return Label("Substituted", systemImage: "arrow.left.arrow.right")
+                .font(.caption)
+                .foregroundStyle(Color.setlistBlue)
+        }
         let matches = candidates[request.id] ?? []
         let status = MatchEngine.status(for: request, event: event, candidates: matches)
         let title: String
@@ -489,6 +473,7 @@ struct MatchingView: View {
         candidates = await Task.detached(priority: .userInitiated) {
             Dictionary(uniqueKeysWithValues: requests.map { ($0.id, catalog.candidates(for: $0)) })
         }.value
+        self.catalog = catalog
         applyConservativeAutoMatches(for: event)
         if let current = self.event, MatchReviewQueue.unresolved(in: current).isEmpty {
             requestFilter = .all
