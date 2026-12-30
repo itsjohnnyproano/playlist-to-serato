@@ -38,6 +38,7 @@ struct CSVRequestImportView: View {
     @State private var showsFileImporter = false
     @State private var isDropTargeted = false
     @State private var importTask: Task<Void, Never>?
+    @State private var pendingImportID: UUID?
 
     var body: some View {
         ScrollView {
@@ -67,17 +68,14 @@ struct CSVRequestImportView: View {
         }
         .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: [.commaSeparatedText]) { result in
             switch result {
-            case .success(let url): load(url)
+            case .success(let url): load(url, for: beginImport())
             case .failure(let error): draft.error = error.localizedDescription
             }
         }
         .onChange(of: draft.hasHeader) { draft.suggestColumns() }
         .onChange(of: draft.titleColumn) { draft.updatePreview() }
         .onChange(of: draft.artistColumn) { draft.updatePreview() }
-        .onDisappear {
-            importTask?.cancel()
-            draft.isLoading = false
-        }
+        .onDisappear { cancelImport() }
     }
 
     private var dropArea: some View {
@@ -97,6 +95,7 @@ struct CSVRequestImportView: View {
             }
             Spacer()
             Button(draft.filename == nil ? "Choose CSV…" : "Choose Another CSV…") {
+                cancelImport()
                 showsFileImporter = true
             }
         }
@@ -187,27 +186,45 @@ struct CSVRequestImportView: View {
             draft.error = "Drop one CSV file at a time."
             return false
         }
+        let importID = beginImport()
         _ = provider.loadObject(ofClass: URL.self) { url, _ in
             Task { @MainActor in
+                guard pendingImportID == importID else { return }
                 guard let url else {
+                    cancelImport()
                     draft.error = "Setlist could not open the dropped file."
                     return
                 }
-                load(url)
+                load(url, for: importID)
             }
         }
         return true
     }
 
-    private func load(_ url: URL) {
-        importTask?.cancel()
+    private func beginImport() -> UUID {
+        cancelImport()
+        let id = UUID()
+        pendingImportID = id
         draft.error = nil
         draft.isLoading = true
+        return id
+    }
+
+    private func cancelImport() {
+        pendingImportID = nil
+        importTask?.cancel()
+        importTask = nil
+        draft.isLoading = false
+    }
+
+    private func load(_ url: URL, for importID: UUID) {
         importTask = Task {
             let result = await Task.detached(priority: .userInitiated) {
                 Result { try CSVRequestDocument.read(from: url) }
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, pendingImportID == importID else { return }
+            pendingImportID = nil
+            importTask = nil
             draft.isLoading = false
             switch result {
             case .success(let document):

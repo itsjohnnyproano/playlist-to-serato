@@ -7,6 +7,7 @@ struct CSVRequestDocument: Sendable {
     }
 
     private let rows: [[String]]
+    private static let columnLimit = 256
     let columnCount: Int
 
     init(text: String) throws {
@@ -71,14 +72,15 @@ struct CSVRequestDocument: Sendable {
         var rows: [[String]] = []
         var record = 1
 
-        func finishField() {
+        func finishField() throws {
+            guard row.count < columnLimit else { throw ImportError.tooManyColumns(record) }
             row.append(field)
             field = ""
             state = .start
         }
 
-        func finishRecord() {
-            finishField()
+        func finishRecord() throws {
+            try finishField()
             if row.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
                 rows.append(row)
             }
@@ -96,9 +98,9 @@ struct CSVRequestDocument: Sendable {
                 field.append("\"")
                 state = .quoted
             case (_, ","):
-                finishField()
+                try finishField()
             case (_, "\n"), (_, "\r"), (_, "\r\n"):
-                finishRecord()
+                try finishRecord()
             case (.start, "\""):
                 state = .quoted
             case (_, "\""), (.afterQuote, _):
@@ -110,12 +112,12 @@ struct CSVRequestDocument: Sendable {
         }
 
         guard state != .quoted else { throw ImportError.malformed(record) }
-        finishRecord()
+        try finishRecord()
         return rows
     }
 
     enum ImportError: LocalizedError {
-        case empty, notCSV, invalidEncoding, tooLarge, malformed(Int)
+        case empty, notCSV, invalidEncoding, tooLarge, malformed(Int), tooManyColumns(Int)
 
         var errorDescription: String? {
             switch self {
@@ -124,6 +126,7 @@ struct CSVRequestDocument: Sendable {
             case .invalidEncoding: "Save the file as CSV UTF-8 and try again."
             case .tooLarge: "Choose a CSV file smaller than 5 MB."
             case .malformed(let record): "Check the quotation marks in CSV record \(record), then try again."
+            case .tooManyColumns(let record): "CSV record \(record) exceeds the \(CSVRequestDocument.columnLimit)-column limit. Remove unused columns and try again."
             }
         }
     }

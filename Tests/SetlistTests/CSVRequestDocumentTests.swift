@@ -27,6 +27,15 @@ final class CSVRequestDocumentTests: XCTestCase {
         XCTAssertEqual(preview.skippedRows, 1)
     }
 
+    func testColumnLimitAppliesToDataRowsWithTrailingEmptyFields() throws {
+        let maxWidth = "Title,Artist\nSong,DJ" + String(repeating: ",", count: 254)
+        XCTAssertEqual(try CSVRequestDocument(text: maxWidth).columnCount, 256)
+
+        XCTAssertThrowsError(try CSVRequestDocument(text: maxWidth + ",")) {
+            XCTAssertEqual($0.localizedDescription, "CSV record 2 exceeds the 256-column limit. Remove unused columns and try again.")
+        }
+    }
+
     func testInvalidCSVReportsRecordAndHeadersAloneHaveNoSongs() throws {
         XCTAssertThrowsError(try CSVRequestDocument(text: "Title,Artist\n\"Unclosed,Artist")) {
             XCTAssertEqual($0.localizedDescription, "Check the quotation marks in CSV record 2, then try again.")
