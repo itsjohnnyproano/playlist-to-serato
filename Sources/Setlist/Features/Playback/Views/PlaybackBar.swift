@@ -5,30 +5,27 @@ struct PlaybackBar: View {
 
     var body: some View {
         if let track = playback.currentTrack {
-            HStack(spacing: 18) {
+            HStack(spacing: 10) {
                 Button {
                     playback.togglePlayback()
                 } label: {
-                    PlayPauseIcon(isPlaying: playback.isPlaying, size: 17)
+                    PlayPauseIcon(isPlaying: playback.isPlaying, size: 13)
                         .foregroundStyle(.white)
-                        .frame(width: 56, height: 56)
+                        .frame(width: 38, height: 38)
                         .background(Color.setlistBlue.gradient, in: Circle())
-                        .shadow(color: Color.setlistBlue.opacity(0.32), radius: 8, y: 3)
+                        .shadow(color: Color.setlistBlue.opacity(0.22), radius: 4, y: 2)
                         .contentShape(Circle())
                 }
                 .buttonStyle(PreviewControlButtonStyle())
                 .accessibilityLabel(playback.isPlaying ? "Pause preview" : "Play preview")
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("NOW PREVIEWING")
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(.secondary)
-                    Text(track.title).fontWeight(.semibold).lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(track.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     Text(track.artist.isEmpty ? track.sourceFolder : track.artist)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
-                .frame(width: 210, alignment: .leading)
+                .frame(minWidth: 84, idealWidth: 170, maxWidth: 170, alignment: .leading)
+                .help(track.title)
 
                 Text(timeText(playback.currentTime))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -36,7 +33,7 @@ struct PlaybackBar: View {
                 WaveformScrubber(samples: playback.waveform, progress: progress) { value in
                     playback.seek(to: value * playback.duration)
                 }
-                .frame(minWidth: 180, maxWidth: .infinity)
+                .frame(minWidth: 60, maxWidth: .infinity)
 
                 Text(timeText(playback.duration))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -52,16 +49,16 @@ struct PlaybackBar: View {
                 .background(.quaternary, in: Circle())
                 .accessibilityLabel("Close preview")
             }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
             .overlay {
                 Capsule()
                     .strokeBorder(.white.opacity(0.48), lineWidth: 1)
             }
-            .shadow(color: .black.opacity(0.12), radius: 22, y: 8)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 12)
+            .shadow(color: .black.opacity(0.10), radius: 8, y: 3)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
             .frame(maxWidth: 1_150)
         }
     }

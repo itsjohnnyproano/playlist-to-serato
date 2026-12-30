@@ -1,20 +1,33 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MatchRequestTracksView: View {
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var playback: PlaybackController
 
     let request: RequestedSong
-    let catalog: MatchCatalog
     let suggestions: [TrackCandidate]
+    let downloadedVersions: [LocalTrack]
+    let previousChoice: LocalTrack?
     let chosenPath: String?
     let choose: (LocalTrack, Bool) -> Void
+
+    @EnvironmentObject private var trackIndexStore: TrackIndexStore
+    @State private var showsFilePicker = false
+    @State private var pendingFile: URL?
+    @State private var downloadedTrack: LocalTrack?
+    @State private var importError: String?
 
     @State private var proposedSubstitute: LocalTrack?
     @State private var showsSearch = false
     @State private var query = ""
     @State private var completedSearch: Search?
     @FocusState private var searchFocused: Bool
+
+    private struct SearchKey: Equatable {
+        let query: String
+        let revision: UUID
+    }
 
     private struct Search {
         let query: String
@@ -39,6 +52,9 @@ struct MatchRequestTracksView: View {
                     }
                 }
                 Spacer()
+                Button("Add downloaded track…") { showsFilePicker = true }
+                    .disabled(pendingFile != nil)
+
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 24)
@@ -48,9 +64,41 @@ struct MatchRequestTracksView: View {
             if showsSearch {
                 searchField
             }
+            if pendingFile != nil {
+                ProgressView("Indexing downloaded track…")
+                    .padding(.bottom, 12)
+            }
+            if let importError {
+                Label(importError, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 12)
+            }
+            if let downloadedTrack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Downloaded track added to library index", systemImage: "checkmark.circle")
+                        .font(.subheadline)
+                    trackRow(downloadedTrack, labels: [], actionTitle: "Assign to request")
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 12)
+            }
             results
         }
-        .task(id: searchQuery) { await search(for: searchQuery) }
+        .fileImporter(isPresented: $showsFilePicker, allowedContentTypes: [.audio]) { result in
+            switch result {
+            case .success(let url):
+                pendingFile = url
+            case .failure(let error):
+                importError = error.localizedDescription
+            }
+        }
+        .task(id: pendingFile) {
+            if let pendingFile { await importTrack(pendingFile) }
+        }
+        .task(id: SearchKey(query: searchQuery, revision: trackIndexStore.revision)) {
+            await search(for: searchQuery)
+        }
         .alert("Use this substitute?", isPresented: Binding(
             get: { proposedSubstitute != nil },
             set: { if !$0 { proposedSubstitute = nil } }
@@ -91,17 +139,29 @@ struct MatchRequestTracksView: View {
 
     @ViewBuilder private var results: some View {
         if searchQuery.isEmpty {
-            if suggestions.isEmpty {
+            let downloads = downloadedVersions.filter { $0.path != previousChoice?.path }
+            let paths = Set(downloads.map(\.path))
+            let remaining = suggestions.filter { $0.track.path != previousChoice?.path && !paths.contains($0.track.path) }
+            let total = remaining.count + downloads.count + (previousChoice == nil ? 0 : 1)
+            if total == 0 {
                 ContentUnavailableView(
                     "No library suggestions",
                     systemImage: "magnifyingglass",
                     description: Text("Search the library to find a version or choose a substitute.")
                 )
             } else {
-                trackList("Suggested versions (\(suggestions.count))") {
-                    ForEach(suggestions) { candidate in
+                trackList("Suggested versions (\(total))") {
+                    if let previousChoice {
+                        trackRow(previousChoice, labels: ["Chosen before"], actionTitle: "Use this version")
+                        if !remaining.isEmpty || !downloads.isEmpty { Divider() }
+                    }
+                    ForEach(downloads, id: \.path) { track in
+                        trackRow(track, labels: MatchEngine.versionLabels(for: track), actionTitle: "Use this version")
+                        if !remaining.isEmpty || track.path != downloads.last?.path { Divider() }
+                    }
+                    ForEach(remaining) { candidate in
                         trackRow(candidate.track, labels: candidate.versionLabels, confidence: candidate.confidence)
-                        if candidate.id != suggestions.last?.id { Divider() }
+                        if candidate.id != remaining.last?.id { Divider() }
                     }
                 }
             }
@@ -145,7 +205,7 @@ struct MatchRequestTracksView: View {
         }
     }
 
-    private func trackRow(_ track: LocalTrack, labels: [String], confidence: Int? = nil, searchMatch: Bool? = nil) -> some View {
+    private func trackRow(_ track: LocalTrack, labels: [String], confidence: Int? = nil, searchMatch: Bool? = nil, actionTitle: String? = nil) -> some View {
         TrackVersionRow(
             track: track,
             versionLabels: labels,
@@ -160,8 +220,25 @@ struct MatchRequestTracksView: View {
                     choose(track, false)
                 }
             },
-            actionTitle: searchMatch.map { $0 ? "Use this version" : "Use as substitute…" } ?? "Choose"
+            actionTitle: actionTitle ?? searchMatch.map { $0 ? "Use this version" : "Use as substitute…" } ?? "Choose"
         )
+    }
+
+    private func importTrack(_ url: URL) async {
+        defer { pendingFile = nil }
+        importError = nil
+        let revision = trackIndexStore.revision
+        do {
+            let track = try await LibraryScanner.readDownloadedTrack(url, locations: musicLocationStore.locations)
+            try Task.checkCancellation()
+            try await trackIndexStore.upsertDownloadedTrack(track, expectedRevision: revision)
+            try Task.checkCancellation()
+            downloadedTrack = track
+        } catch is CancellationError {
+            // The review moved to another request before the import finished.
+        } catch {
+            importError = error.localizedDescription
+        }
     }
 
     private func search(for query: String) async {
@@ -170,7 +247,8 @@ struct MatchRequestTracksView: View {
 
         do {
             try await Task.sleep(for: .milliseconds(180))
-            let catalog = self.catalog
+            let catalog = await trackIndexStore.matchingCatalog()
+            try Task.checkCancellation()
             let worker = Task.detached(priority: .userInitiated) { try catalog.search(query) }
             let match = try await withTaskCancellationHandler {
                 try await worker.value

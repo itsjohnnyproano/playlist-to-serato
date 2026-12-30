@@ -25,6 +25,37 @@ enum LibraryScanner {
         audioExtensions.contains(url.pathExtension.lowercased())
     }
 
+    static func readDownloadedTrack(_ selectedURL: URL, locations: [MusicLocation]) async throws -> LocalTrack {
+        let scoped = selectedURL.startAccessingSecurityScopedResource()
+        defer { if scoped { selectedURL.stopAccessingSecurityScopedResource() } }
+
+        let file = selectedURL.resolvingSymlinksInPath().standardizedFileURL
+        guard isSupportedAudioFile(file) else { throw LibraryScannerError.unsupportedTrack }
+        for location in locations.sorted(by: { $0.path.count > $1.path.count }) {
+            guard let resolved = try? resolve([location]).first else { continue }
+            defer { resolved.stopAccessing() }
+            let folder = resolved.url.resolvingSymlinksInPath().standardizedFileURL
+            guard file.pathComponents.starts(with: folder.pathComponents) else { continue }
+            let relative = file.pathComponents.dropFirst(folder.pathComponents.count)
+            guard !relative.isEmpty, !relative.contains(where: { $0.hasPrefix(".") || isExcludedFolder(named: $0) })
+            else { throw LibraryScannerError.trackOutsideApprovedFolders }
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isReadableKey, .fileSizeKey, .contentModificationDateKey])
+            guard values.isRegularFile == true, values.isReadable == true else { throw LibraryScannerError.unsupportedTrack }
+            let modified = values.contentModificationDate
+            let indexedURL = relative.reduce(resolved.url.standardizedFileURL) { $0.appendingPathComponent($1) }
+            let descriptor = AudioFileDescriptor(
+                url: indexedURL, fileSize: values.fileSize.map(Int64.init), modificationDate: modified,
+                modificationTimeNanoseconds: modified.map { Int64(($0.timeIntervalSince1970 * 1_000_000_000).rounded()) }
+            )
+            guard let track = await readTrack(at: descriptor, sourceFolders: [resolved.url.standardizedFileURL], requireAudio: true) else {
+                throw LibraryScannerError.unsupportedTrack
+            }
+            try Task.checkCancellation()
+            return track
+        }
+        throw LibraryScannerError.trackOutsideApprovedFolders
+    }
+
     static func scan(
         locations: [MusicLocation],
         existingTracks: [LocalTrack],
@@ -189,12 +220,13 @@ enum LibraryScanner {
         return tracks
     }
 
-    private static func readTrack(at file: AudioFileDescriptor, sourceFolders: [URL]) async -> LocalTrack? {
+    private static func readTrack(at file: AudioFileDescriptor, sourceFolders: [URL], requireAudio: Bool = false) async -> LocalTrack? {
         let url = file.url
         let asset = AVURLAsset(url: url)
         let metadata = (try? await asset.load(.commonMetadata)) ?? []
         let duration = try? await asset.load(.duration)
         let audioTracks = try? await asset.loadTracks(withMediaType: .audio)
+        if requireAudio && audioTracks?.isEmpty != false { return nil }
         let dataRate: Float?
         if let audioTrack = audioTracks?.first {
             dataRate = try? await audioTrack.load(.estimatedDataRate)
@@ -259,10 +291,14 @@ private struct ResolvedLocation {
 
 private enum LibraryScannerError: LocalizedError {
     case reapproveLocation(String)
+    case trackOutsideApprovedFolders
+    case unsupportedTrack
 
     var errorDescription: String? {
         switch self {
         case let .reapproveLocation(name): "Setlist needs you to approve \(name) again before scanning it."
+        case .trackOutsideApprovedFolders: "Choose a track inside an approved music folder. Check Music locations if the folder needs approval again."
+        case .unsupportedTrack: "Setlist couldn’t read this as a supported audio file."
         }
     }
 }

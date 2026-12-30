@@ -4,8 +4,12 @@ import Foundation
 final class TrackIndexStore: ObservableObject {
     @Published private(set) var tracks: [LocalTrack] = []
     @Published private(set) var lastScannedAt: Date?
+    private(set) var tracksByPath: [String: LocalTrack] = [:]
     private var matchingCatalog: MatchCatalog?
     private var matchingCatalogTask: Task<MatchCatalog, Never>?
+
+    private var isUpdating = false
+    @Published private(set) var revision = UUID()
 
     init() {
     }
@@ -22,7 +26,7 @@ final class TrackIndexStore: ObservableObject {
         }
         let saved = await loadTask!.value
         guard !didLoadSavedIndex else { return }
-        tracks = saved?.tracks ?? []
+        setTracks(saved?.tracks ?? [])
         lastScannedAt = saved?.lastScannedAt
         didLoadSavedIndex = true
         loadTask = nil
@@ -30,39 +34,83 @@ final class TrackIndexStore: ObservableObject {
     }
 
     func replace(with tracks: [LocalTrack]) async throws {
-        let scannedAt = Date.now
-        let snapshot = TrackIndexSnapshot(tracks: tracks, lastScannedAt: scannedAt)
+        try await persist(TrackIndexSnapshot(tracks: tracks, lastScannedAt: .now))
+    }
+
+    func upsertDownloadedTrack(_ track: LocalTrack, expectedRevision: UUID) async throws {
+        try await upsertDownloadedTracks([track], expectedRevision: expectedRevision)
+    }
+
+    func upsertDownloadedTracks(_ additions: [LocalTrack], expectedRevision: UUID) async throws {
+        await loadSavedIndex()
+        guard revision == expectedRevision else { throw UpdateError.indexChanged }
+        try Task.checkCancellation()
+        var updated = tracks
+        var indexes = Dictionary(tracks.enumerated().map { ($0.element.path, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        for track in additions {
+            if let index = indexes[track.path] {
+                updated[index] = track
+            } else {
+                indexes[track.path] = updated.count
+                updated.append(track)
+            }
+        }
+        try await persist(TrackIndexSnapshot(tracks: updated, lastScannedAt: lastScannedAt))
+    }
+
+    private func persist(_ snapshot: TrackIndexSnapshot) async throws {
+        guard !isUpdating else { throw UpdateError.indexChanged }
+        isUpdating = true
+        defer { isUpdating = false }
         try await Task.detached(priority: .utility) {
             try LocalStorage.save(snapshot, named: "local-track-index.json")
         }.value
-        self.tracks = tracks
-        lastScannedAt = scannedAt
-        didLoadSavedIndex = true
-        matchingCatalog = nil
-        matchingCatalogTask?.cancel()
-        matchingCatalogTask = nil
-        prewarmMatchingCatalog()
+        apply(snapshot)
     }
 
     /// Clears an index whose approved source locations have changed. The next
     /// library check will perform a fresh read-only scan.
     func invalidate() throws {
-        try LocalStorage.save(TrackIndexSnapshot(tracks: [], lastScannedAt: nil), named: "local-track-index.json")
-        tracks = []
-        lastScannedAt = nil
+        guard !isUpdating else { throw UpdateError.indexChanged }
+        let snapshot = TrackIndexSnapshot(tracks: [], lastScannedAt: nil)
+        try LocalStorage.save(snapshot, named: "local-track-index.json")
+        apply(snapshot)
+    }
+
+    private func apply(_ snapshot: TrackIndexSnapshot) {
+        setTracks(snapshot.tracks)
+        lastScannedAt = snapshot.lastScannedAt
         didLoadSavedIndex = true
         matchingCatalog = nil
         matchingCatalogTask?.cancel()
         matchingCatalogTask = nil
+        revision = UUID()
+    }
+
+    private func setTracks(_ tracks: [LocalTrack]) {
+        tracksByPath = Dictionary(tracks.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        self.tracks = tracks
     }
 
     func matchingCatalog() async -> MatchCatalog {
-        if let matchingCatalog { return matchingCatalog }
-        if matchingCatalogTask == nil { prewarmMatchingCatalog() }
-        let catalog = await matchingCatalogTask!.value
-        matchingCatalog = catalog
-        matchingCatalogTask = nil
-        return catalog
+        while true {
+            if let matchingCatalog { return matchingCatalog }
+            let revision = self.revision
+            if matchingCatalogTask == nil { prewarmMatchingCatalog() }
+            let catalog = await matchingCatalogTask!.value
+            guard revision == self.revision else { continue }
+            matchingCatalog = catalog
+            matchingCatalogTask = nil
+            return catalog
+        }
+    }
+
+    private enum UpdateError: LocalizedError {
+        case indexChanged
+
+        var errorDescription: String? {
+            "The library index is changing. Try again when the update is finished."
+        }
     }
 
     private func prewarmMatchingCatalog() {

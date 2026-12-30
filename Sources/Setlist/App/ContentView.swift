@@ -24,6 +24,8 @@ struct ContentView: View {
                 MatchingView(eventID: eventID) {
                     route = .event(eventID)
                 }
+            } else if route == .songsToFind {
+                SongsToFindView()
             } else if route == .musicLocations {
                 MusicLocationsView()
             } else if route == .eventsHome {

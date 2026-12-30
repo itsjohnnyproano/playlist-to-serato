@@ -20,6 +20,10 @@ struct SetlistApp: App {
                 .task { await trackIndexStore.loadSavedIndex() }
         }
         .windowStyle(.hiddenTitleBar)
+
+        Settings {
+            SetlistSettingsView()
+        }
     }
 }
 

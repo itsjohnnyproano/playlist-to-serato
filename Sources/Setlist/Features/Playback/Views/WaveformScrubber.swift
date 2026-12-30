@@ -7,13 +7,15 @@ struct WaveformScrubber: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let bars = samples.isEmpty ? Array(repeating: Float(0.25), count: 52) : samples
+            let gap: CGFloat = 2
+            let bars = visibleBars(in: proxy.size.width, gap: gap)
+            let barWidth = max(0, (proxy.size.width - gap * CGFloat(bars.count - 1)) / CGFloat(bars.count))
             ZStack(alignment: .leading) {
-                HStack(spacing: 2) {
+                HStack(spacing: gap) {
                     ForEach(Array(bars.enumerated()), id: \.offset) { index, sample in
                         Capsule()
                             .fill(Double(index) / Double(max(bars.count - 1, 1)) <= progress ? Color.setlistBlue : Color.secondary.opacity(0.25))
-                            .frame(height: max(4, CGFloat(sample) * proxy.size.height))
+                            .frame(width: barWidth, height: max(4, CGFloat(sample) * proxy.size.height))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -21,14 +23,28 @@ struct WaveformScrubber: View {
                 Capsule()
                     .fill(Color.primary.opacity(0.72))
                     .frame(width: 2, height: proxy.size.height + 8)
-                    .offset(x: min(max(progress * proxy.size.width, 1), proxy.size.width - 1))
+                    .offset(x: min(max(progress * proxy.size.width, 0), max(0, proxy.size.width - 2)))
             }
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                guard proxy.size.width > 0 else { return }
                 seek(min(max(value.location.x / proxy.size.width, 0), 1))
             })
         }
-        .frame(height: 30)
+        .frame(height: 22)
         .accessibilityLabel("Track progress")
+    }
+
+    private func visibleBars(in width: CGFloat, gap: CGFloat) -> [Float] {
+        let source = samples.isEmpty ? Array(repeating: Float(0.25), count: 52) : samples
+        let count = max(1, min(source.count, Int((width + gap) / (2 + gap))))
+        guard count < source.count else { return source }
+
+        // Keep the peak in each group so narrowing the player preserves transients.
+        return (0..<count).map { index in
+            let start = index * source.count / count
+            let end = (index + 1) * source.count / count
+            return source[start..<end].max() ?? 0
+        }
     }
 }

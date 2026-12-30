@@ -1,5 +1,19 @@
 import Foundation
 
+enum EventImportSource: Codable, Hashable, Sendable {
+    case pastedText
+    case appleMusic(playlist: String)
+    case csv(filename: String)
+
+    var displayName: String {
+        switch self {
+        case .pastedText: "Pasted text"
+        case .appleMusic(let playlist): "Apple Music · \(playlist)"
+        case .csv(let filename): "CSV · \(filename)"
+        }
+    }
+}
+
 struct SetlistEvent: Identifiable, Codable, Hashable, Sendable {
     let id: UUID
     var name: String
@@ -11,9 +25,13 @@ struct SetlistEvent: Identifiable, Codable, Hashable, Sendable {
     /// explain which decisions still need the DJ's attention.
     var autoMatchedRequestIDs: Set<String>
     var substituteNames: [String: String]
+    var requestsToFind: Set<String>
+    var dismissedSongsToFind: Set<String>
+    var downloadedVersions: [String: [String]]
+    var importSource: EventImportSource?
     var createdAt: Date
 
-    init(id: UUID = UUID(), name: String, date: Date? = nil, requestSongs: [RequestedSong] = [], selectedTrackPaths: [String: String] = [:], autoMatchedRequestIDs: Set<String> = [], substituteNames: [String: String] = [:], createdAt: Date = .now) {
+    init(id: UUID = UUID(), name: String, date: Date? = nil, requestSongs: [RequestedSong] = [], selectedTrackPaths: [String: String] = [:], autoMatchedRequestIDs: Set<String> = [], substituteNames: [String: String] = [:], importSource: EventImportSource? = nil, requestsToFind: Set<String> = [], dismissedSongsToFind: Set<String> = [], downloadedVersions: [String: [String]] = [:], createdAt: Date = .now) {
         self.id = id
         self.name = name
         self.date = date
@@ -21,12 +39,19 @@ struct SetlistEvent: Identifiable, Codable, Hashable, Sendable {
         self.selectedTrackPaths = selectedTrackPaths
         self.autoMatchedRequestIDs = autoMatchedRequestIDs
         self.substituteNames = substituteNames
+        self.importSource = importSource
+        self.requestsToFind = requestsToFind
+        self.dismissedSongsToFind = dismissedSongsToFind
+        self.downloadedVersions = downloadedVersions
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, date, requestSongs, selectedTrackPaths, autoMatchedRequestIDs, substituteNames, createdAt
+        case id, name, date, requestSongs, selectedTrackPaths, autoMatchedRequestIDs, substituteNames, importSource, createdAt
+        case requestsToFind, dismissedSongsToFind, downloadedVersions
     }
+
+    private enum LegacyCodingKeys: String, CodingKey { case appleMusicPlaylistName }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -37,6 +62,16 @@ struct SetlistEvent: Identifiable, Codable, Hashable, Sendable {
         selectedTrackPaths = try container.decodeIfPresent([String: String].self, forKey: .selectedTrackPaths) ?? [:]
         autoMatchedRequestIDs = try container.decodeIfPresent(Set<String>.self, forKey: .autoMatchedRequestIDs) ?? []
         substituteNames = try container.decodeIfPresent([String: String].self, forKey: .substituteNames) ?? [:]
+        requestsToFind = try container.decodeIfPresent(Set<String>.self, forKey: .requestsToFind) ?? []
+        dismissedSongsToFind = try container.decodeIfPresent(Set<String>.self, forKey: .dismissedSongsToFind) ?? []
+        downloadedVersions = try container.decodeIfPresent([String: [String]].self, forKey: .downloadedVersions) ?? [:]
+        importSource = try container.decodeIfPresent(EventImportSource.self, forKey: .importSource)
+        if importSource == nil {
+            let legacy = try decoder.container(keyedBy: LegacyCodingKeys.self)
+            if let playlist = try legacy.decodeIfPresent(String.self, forKey: .appleMusicPlaylistName) {
+                importSource = .appleMusic(playlist: playlist)
+            }
+        }
         createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 

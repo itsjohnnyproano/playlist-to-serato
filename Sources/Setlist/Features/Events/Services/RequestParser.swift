@@ -39,7 +39,7 @@ enum RequestParser {
         }
     }
 
-    private static func stableKey(_ song: RequestedSong) -> String {
+    static func stableKey(_ song: RequestedSong) -> String {
         "\(normalized(song.artist))\u{1F}\(normalized(song.title))"
     }
 

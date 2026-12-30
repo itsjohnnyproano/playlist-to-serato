@@ -38,3 +38,9 @@ Keep feature-specific components with their feature until a second feature uses 
 Open `Setlist.xcodeproj` in Xcode 26, select the Setlist scheme and My Mac, then run it. The minimum deployment target is macOS 14.
 
 The older `Package.swift` remains for command-line unit tests. Run `swift test` from the repository root.
+
+## Apple Music playlist import
+
+Enable the MusicKit App Service for the Setlist App ID in Apple Developer and sign with the team that owns the app’s bundle identifier. MusicKit then provides the developer token at runtime. See [Apple’s MusicKit setup guide](https://developer.apple.com/documentation/musickit/using-automatic-token-generation-for-apple-music-api).
+
+In an event, select **Apple Music**, paste a shared playlist link Apple Music makes available in its catalog, and choose **Load playlist**. Review the titles and artists before checking your local library.
