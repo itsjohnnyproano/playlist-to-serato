@@ -10,20 +10,22 @@ struct SetlistEvent: Identifiable, Codable, Hashable, Sendable {
     /// Manual choices are deliberately kept separate so the review UI can
     /// explain which decisions still need the DJ's attention.
     var autoMatchedRequestIDs: Set<String>
+    var substituteNames: [String: String]
     var createdAt: Date
 
-    init(id: UUID = UUID(), name: String, date: Date? = nil, requestSongs: [RequestedSong] = [], selectedTrackPaths: [String: String] = [:], autoMatchedRequestIDs: Set<String> = [], createdAt: Date = .now) {
+    init(id: UUID = UUID(), name: String, date: Date? = nil, requestSongs: [RequestedSong] = [], selectedTrackPaths: [String: String] = [:], autoMatchedRequestIDs: Set<String> = [], substituteNames: [String: String] = [:], createdAt: Date = .now) {
         self.id = id
         self.name = name
         self.date = date
         self.requestSongs = requestSongs
         self.selectedTrackPaths = selectedTrackPaths
         self.autoMatchedRequestIDs = autoMatchedRequestIDs
+        self.substituteNames = substituteNames
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, date, requestSongs, selectedTrackPaths, autoMatchedRequestIDs, createdAt
+        case id, name, date, requestSongs, selectedTrackPaths, autoMatchedRequestIDs, substituteNames, createdAt
     }
 
     init(from decoder: Decoder) throws {
@@ -34,6 +36,7 @@ struct SetlistEvent: Identifiable, Codable, Hashable, Sendable {
         requestSongs = try container.decode([RequestedSong].self, forKey: .requestSongs)
         selectedTrackPaths = try container.decodeIfPresent([String: String].self, forKey: .selectedTrackPaths) ?? [:]
         autoMatchedRequestIDs = try container.decodeIfPresent(Set<String>.self, forKey: .autoMatchedRequestIDs) ?? []
+        substituteNames = try container.decodeIfPresent([String: String].self, forKey: .substituteNames) ?? [:]
         createdAt = try container.decode(Date.self, forKey: .createdAt)
     }
 

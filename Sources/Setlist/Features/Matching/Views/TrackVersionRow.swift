@@ -1,13 +1,14 @@
 import SwiftUI
 
 struct TrackVersionRow: View {
-    let candidate: TrackCandidate
+    let track: LocalTrack
+    let versionLabels: [String]
+    let confidence: Int?
     let isChosen: Bool
     let isPreviewing: Bool
     let preview: () -> Void
     let choose: () -> Void
-
-    private var track: LocalTrack { candidate.track }
+    var actionTitle = "Choose"
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -26,8 +27,8 @@ struct TrackVersionRow: View {
                 if !track.artist.isEmpty {
                     Text(track.artist).font(.subheadline).foregroundStyle(.secondary)
                 }
-                if !candidate.versionLabels.isEmpty {
-                    Text(candidate.versionLabels.map { $0.capitalized }.joined(separator: " · "))
+                if !versionLabels.isEmpty {
+                    Text(versionLabels.map { $0.capitalized }.joined(separator: " · "))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Color.setlistBlue)
                 }
@@ -44,17 +45,19 @@ struct TrackVersionRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             VStack(alignment: .trailing, spacing: 8) {
-                Text("\(candidate.confidence)% match")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                if let confidence {
+                    Text("\(confidence)% match")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
                 if isChosen {
                     Label("Selected", systemImage: "checkmark.circle.fill")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.green)
                 } else {
-                    Button("Choose", action: choose)
+                    Button(actionTitle, action: choose)
                         .buttonStyle(.bordered)
-                        .accessibilityLabel("Choose \(track.title)")
+                        .accessibilityLabel("\(actionTitle) · \(track.title)")
                 }
             }
             .fixedSize(horizontal: true, vertical: false)

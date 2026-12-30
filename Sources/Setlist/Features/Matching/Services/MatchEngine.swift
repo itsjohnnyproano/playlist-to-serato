@@ -193,6 +193,7 @@ struct MatchCatalog: Sendable {
         let titleTokens: Set<String>
         let combinedTokens: Set<String>
         let versionLabels: [String]
+        let searchText: String
     }
 
     let documents: [Document]
@@ -207,13 +208,77 @@ struct MatchCatalog: Sendable {
             let artistTokens = MatchEngine.tokens(track.artist)
             let titleTokens = MatchEngine.identityTitleTokens(for: track.title)
             let combinedTokens = artistTokens.union(titleTokens)
-            let document = Document(track: track, artistTokens: artistTokens, titleTokens: titleTokens, combinedTokens: combinedTokens, versionLabels: MatchEngine.versionLabels(for: track))
+            let filename = URL(fileURLWithPath: track.path).deletingPathExtension().lastPathComponent
+            let searchText = Self.normalizeSearchText([track.artist, track.title, filename].joined(separator: " "))
+            let document = Document(track: track, artistTokens: artistTokens, titleTokens: titleTokens, combinedTokens: combinedTokens, versionLabels: MatchEngine.versionLabels(for: track), searchText: searchText)
             let index = documents.count
             documents.append(document)
             for token in combinedTokens { tokenIndex[token, default: []].append(index) }
         }
         self.documents = documents
         self.tokenIndex = tokenIndex
+    }
+
+    /// Manual search uses the full index without the request matcher's confidence threshold.
+    func search(_ query: String, limit: Int = 100) throws -> (results: [Document], hasMore: Bool) {
+        let terms = Self.normalizeSearchText(query).split(whereSeparator: \.isWhitespace)
+        guard !terms.isEmpty, limit > 0 else { return ([], false) }
+
+        var results: [Document] = []
+        for document in documents {
+            try Task.checkCancellation()
+            if terms.allSatisfy({ document.searchText.contains($0) }) {
+                if results.count == limit { return (results, true) }
+                results.append(document)
+            }
+        }
+        return (results, false)
+    }
+
+    static func verifiesSameSong(_ result: Document, for request: RequestedSong) -> Bool {
+        let resultTitle = versionTitleWords(result.track.title)
+        let resultArtist = searchWords(result.track.artist)
+        let title = versionTitleWords(request.title)
+        let artist = searchWords(request.artist)
+        guard !resultTitle.isEmpty, !resultArtist.isEmpty else { return false }
+
+        if artist.isEmpty {
+            let withoutListMarker = request.title.replacingOccurrences(
+                of: #"^\s*\d+(?:[.)]\s+|\s+[⭐★]\s*)"#, with: "", options: .regularExpression
+            )
+            let pasted = versionTitleWords(withoutListMarker)
+            return pasted == resultTitle + resultArtist || pasted == resultArtist + resultTitle
+        }
+
+        return (artist == resultArtist && title == resultTitle)
+            || (artist == resultTitle && title == resultArtist)
+    }
+
+    // Removing an unknown qualifier can turn a different song into a verified
+    // version. Strip only trailing labels made entirely of known edit terms.
+    private static let versionLabelWords: Set<String> = [
+        "clean", "dirty", "explicit", "radio", "intro", "outro", "extended",
+        "edit", "mix", "remix", "rmx", "instrumental", "acapella"
+    ]
+
+    private static func versionTitleWords(_ title: String) -> [String] {
+        let trailingVersionLabel = /\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|\s-\s([^()\[\]]+))\s*$/
+        var base = title[...]
+        while let label = base.firstMatch(of: trailingVersionLabel) {
+            let words = searchWords(String(label.1 ?? label.2 ?? label.3 ?? ""))
+            let knownLabel = words == ["a", "cappella"] || (!words.isEmpty && words.allSatisfy(versionLabelWords.contains))
+            guard knownLabel else { break }
+            base = base[..<label.range.lowerBound]
+        }
+        return searchWords(String(base))
+    }
+
+    private static func searchWords(_ text: String) -> [String] {
+        normalizeSearchText(text).split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
+    private static func normalizeSearchText(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
     }
 
     func candidates(for request: RequestedSong, limit: Int? = nil) -> [TrackCandidate] {
