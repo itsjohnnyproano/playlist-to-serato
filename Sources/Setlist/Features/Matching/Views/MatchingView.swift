@@ -48,6 +48,9 @@ struct MatchingView: View {
             }
         }
         .task { await buildMatches() }
+        .onChange(of: event?.downloadedVersions) {
+            if let event { refreshDownloadedVersions(for: event) }
+        }
         .onDisappear { playback.stop() }
         .alert("Create Serato crate", isPresented: $showCreateCrate) {
             TextField("Crate name", text: $crateName)
@@ -215,7 +218,7 @@ struct MatchingView: View {
                 Divider()
 
                 MatchRequestTracksView(
-                    request: request, suggestions: matches, downloadedVersions: downloadedVersions[request.id] ?? [], previousChoice: previousChoices[request.id], chosenPath: chosenPath
+                    eventID: event.id, request: request, suggestions: matches, downloadedVersions: downloadedVersions[request.id] ?? [], previousChoice: previousChoices[request.id], chosenPath: chosenPath
                 ) { track, isSubstitute in
                     choose(track, for: request, event: event, isSubstitute: isSubstitute)
                 }
@@ -498,13 +501,7 @@ struct MatchingView: View {
         }.value
         guard !Task.isCancelled, self.event?.requestSongs == requests else { return }
         candidates = matches
-        let downloads = SongsToFindQueue.downloadedPaths(in: eventStore.events)
-        let indexed = trackIndexStore.tracksByPath
-        downloadedVersions = Dictionary(uniqueKeysWithValues: requests.compactMap { song in
-            guard event.requestsToFind.contains(song.id.uuidString) else { return nil }
-            let versions = (downloads[RequestParser.stableKey(song)] ?? []).compactMap { indexed[$0] }
-            return versions.isEmpty ? nil : (song.id, versions)
-        })
+        refreshDownloadedVersions(for: event)
         previousChoices = MatchReviewQueue.previousChoices(
             for: event, in: eventStore.events, indexedTracks: trackIndexStore.tracks
         )
@@ -513,6 +510,16 @@ struct MatchingView: View {
             requestFilter = .all
         }
         isLoading = false
+    }
+
+    private func refreshDownloadedVersions(for event: SetlistEvent) {
+        let downloads = SongsToFindQueue.downloadedPaths(in: eventStore.events)
+        let indexed = trackIndexStore.tracksByPath
+        downloadedVersions = Dictionary(uniqueKeysWithValues: event.requestSongs.compactMap { song in
+            guard event.requestsToFind.contains(song.id.uuidString) else { return nil }
+            let versions = (downloads[RequestParser.stableKey(song)] ?? []).compactMap { indexed[$0] }
+            return versions.isEmpty ? nil : (song.id, versions)
+        })
     }
 
     private func applyConservativeAutoMatches(for event: SetlistEvent) {

@@ -43,4 +43,6 @@ The older `Package.swift` remains for command-line unit tests. Run `swift test` 
 
 Enable the MusicKit App Service for the Setlist App ID in Apple Developer and sign with the team that owns the app’s bundle identifier. MusicKit then provides the developer token at runtime. See [Apple’s MusicKit setup guide](https://developer.apple.com/documentation/musickit/using-automatic-token-generation-for-apple-music-api).
 
+Release keeps `com.setlist.app` so upgrades use the existing sandbox container. Enable MusicKit on that App ID before distributing Release. For isolated development against the existing MusicKit test App ID, build with `PRODUCT_BUNDLE_IDENTIFIER=app.jp4labs.setlist`. That identifier uses a separate sandbox container in a sandboxed build.
+
 In an event, select **Apple Music**, paste a shared playlist link Apple Music makes available in its catalog, and choose **Load playlist**. Review the titles and artists before checking your local library.

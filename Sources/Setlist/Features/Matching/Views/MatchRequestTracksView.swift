@@ -5,6 +5,7 @@ struct MatchRequestTracksView: View {
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var playback: PlaybackController
 
+    let eventID: SetlistEvent.ID
     let request: RequestedSong
     let suggestions: [TrackCandidate]
     let downloadedVersions: [LocalTrack]
@@ -12,10 +13,10 @@ struct MatchRequestTracksView: View {
     let chosenPath: String?
     let choose: (LocalTrack, Bool) -> Void
 
+    @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
     @State private var showsFilePicker = false
     @State private var pendingFile: URL?
-    @State private var downloadedTrack: LocalTrack?
     @State private var importError: String?
 
     @State private var proposedSubstitute: LocalTrack?
@@ -73,15 +74,6 @@ struct MatchRequestTracksView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 12)
-            }
-            if let downloadedTrack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Downloaded track added to library index", systemImage: "checkmark.circle")
-                        .font(.subheadline)
-                    trackRow(downloadedTrack, labels: [], actionTitle: "Assign to request")
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 12)
             }
             results
         }
@@ -232,8 +224,8 @@ struct MatchRequestTracksView: View {
             let track = try await LibraryScanner.readDownloadedTrack(url, locations: musicLocationStore.locations)
             try Task.checkCancellation()
             try await trackIndexStore.upsertDownloadedTrack(track, expectedRevision: revision)
-            try Task.checkCancellation()
-            downloadedTrack = track
+            try eventStore.saveDownloadedVersions([track.path], eventID: eventID, requestID: request.id)
+            query = ""
         } catch is CancellationError {
             // The review moved to another request before the import finished.
         } catch {
