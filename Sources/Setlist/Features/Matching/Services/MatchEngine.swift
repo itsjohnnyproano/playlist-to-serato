@@ -236,21 +236,45 @@ struct MatchCatalog: Sendable {
     }
 
     static func verifiesSameSong(_ result: Document, for request: RequestedSong) -> Bool {
-        let artist = MatchEngine.tokens(request.artist)
-        let unnumberedTitle = request.title.replacingOccurrences(
-            of: #"^\s*\d+[.)]?\s+"#, with: "", options: .regularExpression
-        )
-        let title = MatchEngine.identityTitleTokens(for: request.title)
-        guard !result.titleTokens.isEmpty, !result.artistTokens.isEmpty else { return false }
+        let resultTitle = versionTitleWords(result.track.title)
+        let resultArtist = searchWords(result.track.artist)
+        let title = versionTitleWords(request.title)
+        let artist = searchWords(request.artist)
+        guard !resultTitle.isEmpty, !resultArtist.isEmpty else { return false }
 
         if artist.isEmpty {
-            let pasted = MatchEngine.identityTitleTokens(for: unnumberedTitle)
-            return pasted == result.combinedTokens && pasted != result.titleTokens
+            let withoutListMarker = request.title.replacingOccurrences(
+                of: #"^\s*\d+(?:[.)]\s+|\s+[⭐★]\s*)"#, with: "", options: .regularExpression
+            )
+            let pasted = versionTitleWords(withoutListMarker)
+            return pasted == resultTitle + resultArtist || pasted == resultArtist + resultTitle
         }
 
-        let pasted = MatchEngine.identityTitleTokens(for: unnumberedTitle)
-        return artist == result.artistTokens && (title == result.titleTokens || pasted == result.titleTokens)
-            || artist == result.titleTokens && (title == result.artistTokens || pasted == result.artistTokens)
+        return (artist == resultArtist && title == resultTitle)
+            || (artist == resultTitle && title == resultArtist)
+    }
+
+    // Removing an unknown qualifier can turn a different song into a verified
+    // version. Strip only trailing labels made entirely of known edit terms.
+    private static let versionLabelWords: Set<String> = [
+        "clean", "dirty", "explicit", "radio", "intro", "outro", "extended",
+        "edit", "mix", "remix", "rmx", "instrumental", "acapella"
+    ]
+
+    private static func versionTitleWords(_ title: String) -> [String] {
+        let trailingVersionLabel = /\s*(?:\(([^()]*)\)|\[([^\[\]]*)\]|\s-\s([^()\[\]]+))\s*$/
+        var base = title[...]
+        while let label = base.firstMatch(of: trailingVersionLabel) {
+            let words = searchWords(String(label.1 ?? label.2 ?? label.3 ?? ""))
+            let knownLabel = words == ["a", "cappella"] || (!words.isEmpty && words.allSatisfy(versionLabelWords.contains))
+            guard knownLabel else { break }
+            base = base[..<label.range.lowerBound]
+        }
+        return searchWords(String(base))
+    }
+
+    private static func searchWords(_ text: String) -> [String] {
+        normalizeSearchText(text).split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
     private static func normalizeSearchText(_ text: String) -> String {

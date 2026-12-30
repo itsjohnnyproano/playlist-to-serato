@@ -32,6 +32,21 @@ final class MatchCatalogSearchTests: XCTestCase {
         XCTAssertFalse(MatchCatalog.verifiesSameSong(documents[0], for: ambiguous))
     }
 
+    func testVersionActionPreservesNumberedPartsAndTitleQualifiers() {
+        let tracks = [
+            makeTrack(filename: "Part 1 Intro.wav", artist: "Fixture", title: "Night Drive (Part 1) [Intro Edit]"),
+            makeTrack(filename: "Part 2.wav", artist: "Fixture", title: "Night Drive (Part 2)"),
+            makeTrack(filename: "Reprise.wav", artist: "Fixture", title: "Night Drive (Reprise)"),
+            makeTrack(filename: "Plain.wav", artist: "Fixture", title: "Night Drive")
+        ]
+        let documents = MatchCatalog(tracks: tracks).documents
+        let request = RequestedSong(artist: "Fixture", title: "Night Drive (Part 1)")
+        let pasted = RequestedSong(artist: "", title: "1. Night Drive (Part 1) Fixture")
+
+        XCTAssertEqual(documents.map { MatchCatalog.verifiesSameSong($0, for: request) }, [true, false, false, false])
+        XCTAssertEqual(documents.map { MatchCatalog.verifiesSameSong($0, for: pasted) }, [true, false, false, false])
+    }
+
     func testSavedSubstituteKeepsOriginalRequestAndExportsChosenPath() throws {
         let request = RequestedSong(artist: "Fixture Artist", title: "Original")
         let key = request.id.uuidString
