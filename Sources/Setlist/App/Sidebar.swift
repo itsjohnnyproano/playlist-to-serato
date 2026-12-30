@@ -11,7 +11,9 @@ struct Sidebar: View {
                 SidebarMenuRow(title: "Events", systemImage: "calendar") {
                     route = .eventsHome
                 }
-                SidebarMenuRow(title: "Missing songs", systemImage: "music.note.list", isAvailable: false) {}
+                SidebarMenuRow(title: "Songs to Find", systemImage: "music.note.list") {
+                    route = .songsToFind
+                }
                 SidebarMenuRow(title: "Music locations", systemImage: "externaldrive") {
                     route = .musicLocations
                 }

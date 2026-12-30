@@ -10,6 +10,7 @@ struct ImportRequestView: View {
     @State private var hasDate = false
     @State private var date = Date()
     @State private var source: RequestSource = .paste
+    @State private var appleMusicDraft = AppleMusicPlaylistImportView.Draft()
     @State private var csvDraft = CSVRequestImportView.Draft()
     @State private var requestText = ""
     @State private var confirmation: String?
@@ -61,7 +62,7 @@ struct ImportRequestView: View {
                     Text("Import source").font(.headline)
                     Picker("Import source", selection: $source) {
                         ForEach(RequestSource.allCases) { source in
-                            Text(source.title).tag(source)
+                            Text(source == .paste && existingEvent != nil ? "Request list" : source.title).tag(source)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -117,6 +118,12 @@ struct ImportRequestView: View {
         switch source {
         case .paste:
             VStack(alignment: .leading, spacing: 10) {
+                if let event = existingEvent {
+                    Label(event.importSource?.displayName ?? "Import source unavailable", systemImage: "list.bullet.rectangle")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+
                 TextEditor(text: $requestText)
                     .font(.body)
                     .padding(10)
@@ -132,18 +139,24 @@ struct ImportRequestView: View {
             .layoutPriority(1)
         case .spreadsheet:
             CSVRequestImportView(draft: $csvDraft)
-        case .spotify, .appleMusic:
+        case .appleMusic:
+            AppleMusicPlaylistImportView(draft: $appleMusicDraft)
+        case .spotify:
             ContentUnavailableView(
                 "Coming in a later build",
                 systemImage: source.systemImage,
-                description: Text("We’re beginning with pasted requests so the core local workflow is solid before adding external services and file formats."))
+                description: Text("Spotify playlist import is coming in a later build."))
                 .frame(maxWidth: .infinity, minHeight: 180)
         }
     }
 
     private var canSave: Bool {
-        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && (source != .spreadsheet || csvDraft.confirmedSongs != nil)
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch source {
+        case .spreadsheet: return csvDraft.confirmedSongs != nil
+        case .appleMusic: return appleMusicDraft.preview != nil
+        default: return true
+        }
     }
 
     private static func editorText(for event: SetlistEvent?) -> String {
@@ -154,14 +167,22 @@ struct ImportRequestView: View {
     private func save() -> SetlistEvent? {
         guard canSave else { return nil }
         let parsedSongs: [RequestedSong]
+        let importSource: EventImportSource?
         switch source {
         case .spreadsheet:
-            guard let confirmed = csvDraft.confirmedSongs else { return nil }
+            guard let confirmed = csvDraft.confirmedSongs, let filename = csvDraft.filename else { return nil }
             parsedSongs = confirmed
+            importSource = .csv(filename: filename)
+        case .appleMusic:
+            guard let preview = appleMusicDraft.preview else { return nil }
+            parsedSongs = preview.songs
+            importSource = .appleMusic(playlist: preview.name)
         case .paste where requestText != Self.editorText(for: existingEvent):
             parsedSongs = RequestParser.parse(requestText)
+            importSource = existingEvent?.importSource ?? .pastedText
         default:
             parsedSongs = existingEvent?.requestSongs ?? []
+            importSource = existingEvent?.importSource
         }
         let songs = RequestParser.reconcile(parsedSongs, against: existingEvent?.requestSongs ?? [])
         let activeRequestIDs = Set(songs.map { $0.id.uuidString })
@@ -173,10 +194,16 @@ struct ImportRequestView: View {
             selectedTrackPaths: (existingEvent?.selectedTrackPaths ?? [:]).filter { activeRequestIDs.contains($0.key) },
             autoMatchedRequestIDs: (existingEvent?.autoMatchedRequestIDs ?? []).intersection(activeRequestIDs),
             substituteNames: (existingEvent?.substituteNames ?? [:]).filter { activeRequestIDs.contains($0.key) },
+            importSource: importSource,
+            requestsToFind: (existingEvent?.requestsToFind ?? []).intersection(activeRequestIDs),
+            dismissedSongsToFind: (existingEvent?.dismissedSongsToFind ?? []).intersection(activeRequestIDs),
+            downloadedVersions: (existingEvent?.downloadedVersions ?? [:]).filter { activeRequestIDs.contains($0.key) },
             createdAt: existingEvent?.createdAt ?? .now
         )
         do {
             try eventStore.save(event)
+            requestText = Self.editorText(for: event)
+            source = .paste
             errorMessage = nil
             confirmation = "Saved \(songs.count) request\(songs.count == 1 ? "" : "s")."
             onSave(event)

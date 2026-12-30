@@ -13,7 +13,8 @@ struct MatchingView: View {
     let onBackToEvent: () -> Void
     @State private var requestFilter = RequestFilter.unresolved
     @State private var selectedRequestID: RequestedSong.ID?
-    @State private var catalog: MatchCatalog?
+    @State private var downloadedVersions: [RequestedSong.ID: [LocalTrack]] = [:]
+    @State private var previousChoices: [RequestedSong.ID: LocalTrack] = [:]
     @State private var candidates: [RequestedSong.ID: [TrackCandidate]] = [:]
     @State private var isLoading = true
     @State private var errorMessage: String?
@@ -34,6 +35,7 @@ struct MatchingView: View {
                         .frame(width: 288)
                     Divider()
                     candidatePanel(event, request: selected)
+                        .safeAreaInset(edge: .bottom, spacing: 0) { PlaybackBar() }
                 }
                 .onChange(of: requests.map(\.id), initial: true) { _, ids in
                     if !ids.contains(where: { $0 == selectedRequestID }) {
@@ -46,8 +48,10 @@ struct MatchingView: View {
             }
         }
         .task { await buildMatches() }
+        .onChange(of: event?.downloadedVersions) {
+            if let event { refreshDownloadedVersions(for: event) }
+        }
         .onDisappear { playback.stop() }
-        .safeAreaInset(edge: .bottom, spacing: 0) { PlaybackBar() }
         .alert("Create Serato crate", isPresented: $showCreateCrate) {
             TextField("Crate name", text: $crateName)
             Button("Cancel", role: .cancel) { }
@@ -116,7 +120,7 @@ struct MatchingView: View {
                             if isLoading {
                                 Text("Checking library…").font(.caption).foregroundStyle(.secondary)
                             } else {
-                                statusLabel(for: request, event: event)
+                                statusLabel(for: request, event: event, isSelectedRow: selectedRequestID == request.id)
                             }
                         }
                         .padding(.vertical, 4)
@@ -188,6 +192,11 @@ struct MatchingView: View {
                         if chosenPath != nil {
                             Button("Clear Selection") { clearChoice(for: request) }
                                 .controlSize(.small)
+                        } else if event.dismissedSongsToFind.contains(request.id.uuidString) {
+                            Button("Send back to Songs to Find", systemImage: "arrow.uturn.backward") {
+                                restoreToSongsToFind(request)
+                            }
+                            .controlSize(.small)
                         }
                     }
                     if let substituteName = event.substituteNames[request.id.uuidString] {
@@ -208,12 +217,12 @@ struct MatchingView: View {
 
                 Divider()
 
-                if let catalog {
-                    MatchRequestTracksView(request: request, catalog: catalog, suggestions: matches, chosenPath: chosenPath) { track, isSubstitute in
-                        choose(track, for: request, event: event, isSubstitute: isSubstitute)
-                    }
-                    .id(request.id)
+                MatchRequestTracksView(
+                    eventID: event.id, request: request, suggestions: matches, downloadedVersions: downloadedVersions[request.id] ?? [], previousChoice: previousChoices[request.id], chosenPath: chosenPath
+                ) { track, isSubstitute in
+                    choose(track, for: request, event: event, isSubstitute: isSubstitute)
                 }
+                .id(request.id)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else if !event.requestSongs.isEmpty {
@@ -243,6 +252,15 @@ struct MatchingView: View {
         }
     }
 
+    private func restoreToSongsToFind(_ request: RequestedSong) {
+        do {
+            try eventStore.restoreToSongsToFind(eventID: eventID, requestID: request.id)
+            errorMessage = nil
+        } catch {
+            errorMessage = "Setlist couldn’t send this request back to Songs to Find."
+        }
+    }
+
     private func clearChoice(for request: RequestedSong) {
         do {
             try eventStore.clearTrackSelection(eventID: eventID, requestID: request.id)
@@ -252,11 +270,9 @@ struct MatchingView: View {
         }
     }
 
-    private func statusLabel(for request: RequestedSong, event: SetlistEvent) -> some View {
+    private func statusLabel(for request: RequestedSong, event: SetlistEvent, isSelectedRow: Bool = false) -> some View {
         if event.substituteNames[request.id.uuidString] != nil {
-            return Label("Substituted", systemImage: "arrow.left.arrow.right")
-                .font(.caption)
-                .foregroundStyle(Color.setlistBlue)
+            return statusLabel("Substituted", symbol: "arrow.left.arrow.right", color: .setlistBlue, isSelectedRow: isSelectedRow)
         }
         let matches = candidates[request.id] ?? []
         let status = MatchEngine.status(for: request, event: event, candidates: matches)
@@ -265,17 +281,27 @@ struct MatchingView: View {
         let color: Color
         switch status {
         case .autoMatched:
-            (title, symbol, color) = ("Auto-matched", "checkmark.circle", .secondary)
+            (title, symbol, color) = ("Auto-matched", "checkmark.circle", .green)
         case .chosen:
             (title, symbol, color) = ("Version selected", "checkmark.circle.fill", .secondary)
+        case .missing where downloadedVersions[request.id] != nil:
+            (title, symbol, color) = ("Ready to review", "headphones", .orange)
         case .missing where !matches.isEmpty:
             (title, symbol, color) = ("Needs a version", "exclamationmark.circle", .orange)
         case .missing:
-            (title, symbol, color) = ("No suggestions", "magnifyingglass", .secondary)
+            (title, symbol, color) = ("No suggestions", "magnifyingglass", .red)
         }
-        return Label(title, systemImage: symbol)
-            .font(.caption)
-            .foregroundStyle(color)
+        return statusLabel(title, symbol: symbol, color: color, isSelectedRow: isSelectedRow)
+    }
+
+    @ViewBuilder
+    private func statusLabel(_ title: String, symbol: String, color: Color, isSelectedRow: Bool) -> some View {
+        let label = Label(title, systemImage: symbol).font(.caption)
+        if isSelectedRow {
+            label
+        } else {
+            label.foregroundStyle(color)
+        }
     }
 
     private func chosenCount(_ event: SetlistEvent) -> Int {
@@ -470,10 +496,15 @@ struct MatchingView: View {
         await trackIndexStore.loadSavedIndex()
         let requests = event.requestSongs
         let catalog = await trackIndexStore.matchingCatalog()
-        candidates = await Task.detached(priority: .userInitiated) {
+        let matches = await Task.detached(priority: .userInitiated) {
             Dictionary(uniqueKeysWithValues: requests.map { ($0.id, catalog.candidates(for: $0)) })
         }.value
-        self.catalog = catalog
+        guard !Task.isCancelled, self.event?.requestSongs == requests else { return }
+        candidates = matches
+        refreshDownloadedVersions(for: event)
+        previousChoices = MatchReviewQueue.previousChoices(
+            for: event, in: eventStore.events, indexedTracks: trackIndexStore.tracks
+        )
         applyConservativeAutoMatches(for: event)
         if let current = self.event, MatchReviewQueue.unresolved(in: current).isEmpty {
             requestFilter = .all
@@ -481,15 +512,31 @@ struct MatchingView: View {
         isLoading = false
     }
 
+    private func refreshDownloadedVersions(for event: SetlistEvent) {
+        let downloads = SongsToFindQueue.downloadedPaths(in: eventStore.events)
+        let indexed = trackIndexStore.tracksByPath
+        downloadedVersions = Dictionary(uniqueKeysWithValues: event.requestSongs.compactMap { song in
+            guard event.requestsToFind.contains(song.id.uuidString) else { return nil }
+            let versions = (downloads[RequestParser.stableKey(song)] ?? []).compactMap { indexed[$0] }
+            return versions.isEmpty ? nil : (song.id, versions)
+        })
+    }
+
     private func applyConservativeAutoMatches(for event: SetlistEvent) {
-        let selections = Dictionary(uniqueKeysWithValues: event.requestSongs.compactMap { request in
-            MatchEngine.automaticSelection(from: candidates[request.id] ?? []).map { (request.id.uuidString, $0.track.path) }
+        let selections: [String: String] = Dictionary(uniqueKeysWithValues: event.requestSongs.compactMap { request in
+            guard downloadedVersions[request.id] == nil else { return nil }
+            return MatchEngine.automaticSelection(from: candidates[request.id] ?? []).map { (request.id.uuidString, $0.track.path) }
         })
         do {
             try eventStore.reconcileAutomaticSelections(
                 eventID: event.id,
                 requestIDs: event.requestSongs.map(\.id),
-                selections: selections
+                selections: selections,
+                requestsWithoutSuggestions: Set(event.requestSongs.compactMap { request in
+                    let hasDownloads = downloadedVersions[request.id] != nil
+                    let hasSuggestions = !(candidates[request.id] ?? []).isEmpty
+                    return hasDownloads || !hasSuggestions ? request.id.uuidString : nil
+                })
             )
         } catch {
             errorMessage = "Setlist could not save automatic matches."

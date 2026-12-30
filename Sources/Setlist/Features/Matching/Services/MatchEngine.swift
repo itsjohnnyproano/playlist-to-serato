@@ -71,7 +71,7 @@ enum MatchEngine {
         candidate.defaultVersionRank <= 1
     }
 
-    fileprivate static func versionLabels(for track: LocalTrack) -> [String] {
+    static func versionLabels(for track: LocalTrack) -> [String] {
         // Folder names such as "New Remixes" must not turn every contained
         // record into a remix. Only evaluate the track metadata and filename.
         let source = "\(track.title) \(URL(fileURLWithPath: track.path).lastPathComponent)".lowercased()

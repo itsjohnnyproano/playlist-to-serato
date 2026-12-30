@@ -65,12 +65,46 @@ final class EventStore: ObservableObject {
         try save(event)
     }
 
+    func dismissFromSongsToFind(eventID: SetlistEvent.ID, requestID: RequestedSong.ID) throws {
+        let key = requestID.uuidString
+        guard var event = events.first(where: { $0.id == eventID }),
+              event.requestsToFind.contains(key),
+              event.dismissedSongsToFind.insert(key).inserted else { return }
+        try save(event)
+    }
+
+    func restoreToSongsToFind(eventID: SetlistEvent.ID, requestID: RequestedSong.ID) throws {
+        let key = requestID.uuidString
+        guard var event = events.first(where: { $0.id == eventID }),
+              event.selectedTrackPaths[key] == nil,
+              event.dismissedSongsToFind.remove(key) != nil else { return }
+        event.requestsToFind.insert(key)
+        try save(event)
+    }
+
+    func saveDownloadedVersions(_ paths: [String], eventID: SetlistEvent.ID, requestID: RequestedSong.ID) throws {
+        guard var event = events.first(where: { $0.id == eventID }),
+              event.requestSongs.contains(where: { $0.id == requestID }) else { return }
+        let key = requestID.uuidString
+        var existing = event.downloadedVersions[key] ?? []
+        var seen = Set(existing)
+        existing.append(contentsOf: paths.filter { seen.insert($0).inserted })
+        event.downloadedVersions[key] = existing
+        event.requestsToFind.insert(key)
+        try save(event)
+    }
+
     /// Applies every automatic decision from one matching pass in a single
     /// atomic disk write. Manual DJ selections always remain untouched.
-    func reconcileAutomaticSelections(eventID: SetlistEvent.ID, requestIDs: [RequestedSong.ID], selections: [String: String]) throws {
+    func reconcileAutomaticSelections(eventID: SetlistEvent.ID, requestIDs: [RequestedSong.ID], selections: [String: String], requestsWithoutSuggestions: Set<String>? = nil) throws {
         guard let index = events.firstIndex(where: { $0.id == eventID }) else { return }
         var event = events[index]
         var changed = false
+        if let requestsWithoutSuggestions {
+            let queued = requestsWithoutSuggestions.union(event.downloadedVersions.keys)
+            changed = queued != event.requestsToFind
+            event.requestsToFind = queued
+        }
 
         for requestID in requestIDs {
             let key = requestID.uuidString
