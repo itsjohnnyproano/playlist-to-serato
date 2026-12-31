@@ -111,7 +111,10 @@ struct HomeView: View {
     }
 
     private func eventRow(_ event: SetlistEvent, symbol: String, action: String) -> some View {
-        Button {
+        let date = event.date?.formatted(date: .abbreviated, time: .omitted) ?? "No date"
+        let count = event.requestSongs.count
+        let requests = count == 1 ? "1 request" : "\(count) requests"
+        return Button {
             onOpenEvent(event.id)
         } label: {
             HStack(spacing: 14) {
@@ -122,8 +125,7 @@ struct HomeView: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(event.name).font(.headline)
-                    let date = event.date?.formatted(date: .abbreviated, time: .omitted) ?? "No date"
-                    Text("\(date) · \(event.requestSongs.count) requests")
+                    Text("\(date) · \(requests)")
                         .font(.subheadline)
                         .foregroundStyle(theme.muted)
                 }
@@ -142,6 +144,6 @@ struct HomeView: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(action): \(event.name)")
+        .accessibilityLabel("\(action): \(event.name), \(date), \(requests)")
     }
 }
