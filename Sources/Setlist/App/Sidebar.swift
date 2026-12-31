@@ -7,7 +7,7 @@ struct Sidebar: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        List(selection: selectedEventID) {
+        List {
             Section("Library") {
                 SidebarMenuRow(title: "Home", systemImage: "house", isCurrent: route == .home) {
                     route = .home
@@ -25,15 +25,23 @@ struct Sidebar: View {
 
             Section("Events") {
                 ForEach(eventStore.events) { event in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(event.name).fontWeight(.semibold)
-                        Text(eventSummary(event))
-                            .font(.caption)
-                            .foregroundStyle(route.activeEventID == event.id ? theme.selectedText : theme.muted)
+                    let isCurrent = route.activeEventID == event.id
+                    Button {
+                        route = .event(event.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(event.name).fontWeight(.semibold)
+                            Text(eventSummary(event))
+                                .font(.caption)
+                                .foregroundStyle(isCurrent ? theme.selectedDetail : theme.muted)
+                        }
+                        .foregroundStyle(isCurrent ? theme.selectedText : theme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(route.activeEventID == event.id ? theme.selectedText : theme.text)
-                    .listRowBackground(route.activeEventID == event.id ? theme.sel : Color.clear)
-                    .tag(event.id)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .listRowBackground(isCurrent ? theme.sel : Color.clear)
                     .contextMenu {
                         Button("Delete event", role: .destructive) {
                             do {
@@ -67,18 +75,6 @@ struct Sidebar: View {
         } message: {
             Text(errorMessage ?? "Please try again.")
         }
-    }
-
-    private var selectedEventID: Binding<SetlistEvent.ID?> {
-        Binding(
-            get: {
-                guard case let .event(id) = route else { return nil }
-                return id
-            },
-            set: { id in
-                if let id { route = .event(id) }
-            }
-        )
     }
 
     private func eventSummary(_ event: SetlistEvent) -> String {
