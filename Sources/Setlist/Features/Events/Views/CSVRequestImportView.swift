@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct CSVRequestImportView: View {
+    @Environment(\.setlistTheme) private var theme
     struct Draft {
         var filename: String?
         var document: CSVRequestDocument?
@@ -51,7 +52,7 @@ struct CSVRequestImportView: View {
 
                 if let error = draft.error {
                     Label(error, systemImage: "exclamationmark.circle")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                 }
 
                 if let document = draft.document {
@@ -82,7 +83,7 @@ struct CSVRequestImportView: View {
         HStack(spacing: 12) {
             Image(systemName: "tablecells")
                 .font(.title2)
-                .foregroundStyle(Color.setlistBlue)
+                .foregroundStyle(isDropTargeted ? theme.selectedText : theme.accent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(draft.filename ?? "Drop a CSV here")
@@ -91,7 +92,7 @@ struct CSVRequestImportView: View {
                     .truncationMode(.middle)
                 Text(draft.filename == nil ? "CSV UTF-8 · up to 5 MB" : "Drop another CSV to replace this file.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isDropTargeted ? theme.selectedText : theme.muted)
             }
             Spacer()
             Button(draft.filename == nil ? "Choose CSV…" : "Choose Another CSV…") {
@@ -99,12 +100,13 @@ struct CSVRequestImportView: View {
                 showsFileImporter = true
             }
         }
+        .foregroundStyle(isDropTargeted ? theme.selectedText : theme.text)
         .padding(14)
-        .background(isDropTargeted ? Color.setlistBlue.opacity(0.10) : Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 10))
+        .background(isDropTargeted ? theme.sel : theme.card,
+                    in: RoundedRectangle(cornerRadius: theme.smallRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(isDropTargeted ? Color.setlistBlue : Color.secondary.opacity(0.45), style: StrokeStyle(dash: [5, 4]))
+            RoundedRectangle(cornerRadius: theme.smallRadius)
+                .strokeBorder(isDropTargeted ? theme.selectedText : theme.line, style: StrokeStyle(dash: [5, 4]))
                 .allowsHitTesting(false)
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted, perform: acceptDrop)
@@ -125,10 +127,10 @@ struct CSVRequestImportView: View {
             }
             if let title = draft.titleColumn, title == draft.artistColumn {
                 Text("Choose different columns for title and artist.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             } else if draft.titleColumn == nil {
                 Text("Choose the title column to preview the songs.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             }
         }
     }
@@ -146,10 +148,10 @@ struct CSVRequestImportView: View {
                 Spacer()
                 if draft.isConfirmed {
                     Label("Columns confirmed", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(theme.success)
                 } else {
                     Button("Confirm columns") { draft.isConfirmed = true }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(SetlistButtonStyle())
                         .disabled(preview.songs.isEmpty)
                 }
             }
@@ -157,22 +159,22 @@ struct CSVRequestImportView: View {
             if preview.skippedRows > 0 {
                 Text("Rows skipped because the title is empty: \(preview.skippedRows)")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             }
 
             if preview.songs.isEmpty {
                 Text("No song titles found in this column.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             } else {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     ForEach(preview.songs) { song in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(song.title).fontWeight(.medium)
                             if !song.artist.isEmpty {
-                                Text(song.artist).font(.caption).foregroundStyle(.secondary)
+                                Text(song.artist).font(.caption).foregroundStyle(theme.muted)
                             }
                         }
-                        Divider()
+                        SetlistDivider()
                     }
                 }
             }

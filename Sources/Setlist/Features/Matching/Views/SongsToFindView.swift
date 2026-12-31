@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct SongsToFindView: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
     @EnvironmentObject private var musicLocations: MusicLocationStore
@@ -34,7 +35,7 @@ struct SongsToFindView: View {
                 ContentUnavailableView(
                     "No songs to find",
                     systemImage: "music.note.list",
-                    description: Text("Requests with no suggestions appear here after a library check.").foregroundStyle(.secondary)
+                    description: Text("Requests with no suggestions appear here after a library check.").foregroundStyle(theme.muted)
                 )
             } else {
                 HStack(spacing: 0) {
@@ -56,6 +57,8 @@ struct SongsToFindView: View {
                         List(selection: $selection) {
                             ForEach(rows) { row in
                                 queueRow(row.request, isReady: !row.versions.isEmpty)
+                                    .foregroundStyle(selection == row.id ? theme.selectedText : theme.text)
+                                    .listRowBackground(selection == row.id ? theme.sel : theme.card)
                                     .tag(row.id)
                                     .contextMenu {
                                         Button("Remove from Songs to Find", systemImage: "minus.circle") {
@@ -65,11 +68,12 @@ struct SongsToFindView: View {
                             }
                         }
                         .listStyle(.inset)
+                        .scrollContentBackground(.hidden)
                     }
                     .frame(width: 264)
-                    .background(Color(nsColor: .controlBackgroundColor))
+                    .background(theme.card)
 
-                    Divider()
+                    SetlistDivider(vertical: true)
 
                     if let activeRow {
                         details(activeRow.request, versions: activeRow.versions)
@@ -120,23 +124,23 @@ struct SongsToFindView: View {
             let context = [request.song.artist, request.eventName].filter { !$0.isEmpty }
             Text(context.joined(separator: " · "))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(selection == request.id ? theme.selectedText : theme.muted)
                 .lineLimit(2)
             if sortOrder == .soonestEvent, let date = request.eventDate {
                 Text(date, format: .dateTime.month(.abbreviated).day().year())
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(selection == request.id ? theme.selectedText : theme.muted)
             }
-            status(isReady: isReady)
+            status(isReady: isReady, selected: selection == request.id)
         }
         .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 
-    private func status(isReady: Bool) -> some View {
+    private func status(isReady: Bool, selected: Bool = false) -> some View {
         Label(isReady ? "Ready to review" : "To find", systemImage: isReady ? "headphones" : "magnifyingglass")
             .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(selected ? theme.selectedText : theme.muted)
     }
 
     private func details(_ request: SongsToFindQueue.Request, versions: [LocalTrack]) -> some View {
@@ -149,7 +153,7 @@ struct SongsToFindView: View {
                         Button("Remove from list", systemImage: "minus.circle") { remove(request) }
                             .buttonStyle(.borderless)
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.muted)
                             .accessibilityLabel("Remove from Songs to Find")
                     }
                     Text(request.song.title)
@@ -158,7 +162,7 @@ struct SongsToFindView: View {
                         .accessibilityAddTraits(.isHeader)
                     let context = [request.song.artist, request.eventName].filter { !$0.isEmpty }
                     Text(context.joined(separator: " · "))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.muted)
                         .textSelection(.enabled)
 
                     ViewThatFits(in: .horizontal) {
@@ -171,10 +175,9 @@ struct SongsToFindView: View {
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background {
-                    RoundedRectangle(cornerRadius: 16).fill(
-                        LinearGradient(colors: [.setlistBlue.opacity(0.12), .setlistBlue.opacity(0.03)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                    )
+                    RoundedRectangle(cornerRadius: theme.cardRadius)
+                        .fill(theme.card)
+                        .overlay { RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.line) }
                 }
 
                 if pendingImport != nil {
@@ -186,11 +189,11 @@ struct SongsToFindView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("No versions added yet").font(.headline)
                             Text("Add one or more audio files from an approved music folder.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.muted)
                         }
                     } icon: {
                         Image(systemName: "waveform")
-                            .foregroundStyle(Color.setlistBlue)
+                            .foregroundStyle(theme.accent)
                             .accessibilityHidden(true)
                     }
                     .padding(.horizontal, 4)
@@ -215,7 +218,7 @@ struct SongsToFindView: View {
     @ViewBuilder
     private func requestActions(_ request: SongsToFindQueue.Request) -> some View {
         Button("Add downloaded tracks…", systemImage: "plus") { showsPicker = true }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(SetlistButtonStyle())
             .disabled(pendingImport != nil)
         let copied = copiedRequest == request.id
         Button(copied ? "Copied" : "Copy artist and title", systemImage: copied ? "checkmark" : "doc.on.doc") {
@@ -225,7 +228,7 @@ struct SongsToFindView: View {
                 copiedRequest = request.id
             }
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(SetlistButtonStyle(prominent: false))
     }
 
     private func versionCard(_ track: LocalTrack, for request: SongsToFindQueue.Request) -> some View {
@@ -240,9 +243,9 @@ struct SongsToFindView: View {
                     playback.toggle(track: track, locations: musicLocations.locations)
                 } label: {
                     PlayPauseIcon(isPlaying: isPlaying, size: 13)
-                        .foregroundStyle(isCurrent ? Color.white : Color.setlistBlue)
+                        .foregroundStyle(isCurrent ? theme.btnText : theme.selectedText)
                         .frame(width: 38, height: 38)
-                        .background(isCurrent ? Color.setlistBlue : Color.setlistBlue.opacity(0.10), in: Circle())
+                        .background(isCurrent ? theme.button.style : AnyShapeStyle(theme.sel), in: Circle())
                         .contentShape(Circle())
                 }
                 .buttonStyle(PreviewControlButtonStyle())
@@ -251,7 +254,7 @@ struct SongsToFindView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(track.title).font(.headline).textSelection(.enabled)
                     if !track.artist.isEmpty {
-                        Text(track.artist).foregroundStyle(.secondary)
+                        Text(track.artist).foregroundStyle(theme.muted)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,25 +262,25 @@ struct SongsToFindView: View {
             if !labels.isEmpty {
                 Text(labels.joined(separator: " · "))
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(Color.setlistBlue)
+                    .foregroundStyle(theme.accent)
             }
             VStack(alignment: .leading, spacing: 3) {
                 Text([track.fileType, duration].compactMap { $0 }.joined(separator: " · "))
                 Text(filename).lineLimit(1).truncationMode(.middle).help(track.path)
             }
             .font(.caption)
-            .foregroundStyle(.secondary)
-            Divider()
+            .foregroundStyle(theme.muted)
+            SetlistDivider()
             Button("Use for this event") { assign(track, to: request) }
-                .buttonStyle(.bordered)
+                .buttonStyle(SetlistButtonStyle(prominent: false))
                 .accessibilityLabel("Use \(track.title) for \(request.eventName)")
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
+        .background(theme.card, in: RoundedRectangle(cornerRadius: theme.cardRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: 12)
-                .strokeBorder(isCurrent ? Color.setlistBlue.opacity(0.55) : Color.primary.opacity(0.12))
+            RoundedRectangle(cornerRadius: theme.cardRadius)
+                .strokeBorder(isCurrent ? theme.accent : theme.line)
                 .allowsHitTesting(false)
         }
     }

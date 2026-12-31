@@ -1,11 +1,13 @@
 import SwiftUI
 
 struct ImportRequestView: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var eventStore: EventStore
     let existingEvent: SetlistEvent?
     let onSave: (SetlistEvent) -> Void
     let onCheckLibrary: (SetlistEvent) -> Void
 
+    @FocusState private var nameFocused: Bool
     @State private var name = ""
     @State private var hasDate = false
     @State private var date = Date()
@@ -36,18 +38,28 @@ struct ImportRequestView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(existingEvent == nil ? "NEW EVENT" : "EVENT REQUEST")
                         .font(.headline)
-                        .foregroundStyle(Color.setlistBlue)
+                        .foregroundStyle(theme.accent)
                     Text("Bring in the request.")
                         .font(.system(size: 42, weight: .bold, design: .rounded))
                     Text("Name the event, then import the request in whatever form your client sent it.")
                         .font(.title3)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.muted)
                 }
 
                 GroupBox("Event details") {
                     VStack(spacing: 14) {
-                        TextField("Event name", text: $name)
-                            .textFieldStyle(.roundedBorder)
+                        TextField("Event name", text: $name, prompt: Text("Event name").foregroundStyle(theme.muted))
+                            .textFieldStyle(.plain)
+                            .foregroundStyle(theme.text)
+                            .focused($nameFocused)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(theme.bg, in: RoundedRectangle(cornerRadius: theme.smallRadius))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: theme.smallRadius)
+                                    .strokeBorder(nameFocused ? theme.accent : theme.line, lineWidth: nameFocused ? 2 : 1)
+                                    .allowsHitTesting(false)
+                            }
                         Toggle("Add event date", isOn: $hasDate)
                         if hasDate {
                             DatePicker("", selection: $date, displayedComponents: .date)
@@ -57,6 +69,7 @@ struct ImportRequestView: View {
                     }
                     .padding(4)
                 }
+                .groupBoxStyle(EventDetailsStyle())
 
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Import source").font(.headline)
@@ -73,45 +86,46 @@ struct ImportRequestView: View {
             .padding(.bottom, 24)
             .frame(maxWidth: 920, alignment: .leading)
 
-            Divider()
+            SetlistDivider()
 
             importBody
                 .padding(.horizontal, 48)
                 .padding(.vertical, 20)
                 .frame(maxWidth: 920, maxHeight: .infinity, alignment: .leading)
 
-            Divider()
+            SetlistDivider()
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Label("Read-only setup. Music files and existing Serato crates stay untouched.", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(theme.success)
                     Spacer()
                     Button(existingEvent == nil ? "Save event" : "Save changes") {
                         save()
                     }
+                    .buttonStyle(SetlistButtonStyle(prominent: false))
                     .disabled(!canSave)
                     Button("Check my library") {
                         guard let event = save() else { return }
                         onCheckLibrary(event)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(SetlistButtonStyle())
                     .disabled(!canSave)
                 }
                 if let confirmation {
                     Text(confirmation)
-                        .foregroundStyle(.green)
+                        .foregroundStyle(theme.success)
                 }
                 if let errorMessage {
                     Text(errorMessage)
-                        .foregroundStyle(.red)
+                        .foregroundStyle(theme.error)
                 }
             }
             .padding(.horizontal, 48)
             .padding(.vertical, 18)
             .frame(maxWidth: 920, alignment: .leading)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(theme.bg)
     }
 
     @ViewBuilder private var importBody: some View {
@@ -121,19 +135,21 @@ struct ImportRequestView: View {
                 if let event = existingEvent {
                     Label(event.importSource?.displayName ?? "Import source unavailable", systemImage: "list.bullet.rectangle")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.muted)
                 }
 
                 TextEditor(text: $requestText)
+                    .scrollContentBackground(.hidden)
                     .font(.body)
                     .padding(10)
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
+                    .background(theme.card, in: RoundedRectangle(cornerRadius: theme.smallRadius))
+                    .overlay(RoundedRectangle(cornerRadius: theme.smallRadius).stroke(theme.line))
                     .frame(maxHeight: .infinity)
                     .layoutPriority(1)
 
                 Text("One request per line. Use “Artist — Title” when possible; Setlist keeps the original text when it cannot confidently split it.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             }
             .frame(maxHeight: .infinity)
             .layoutPriority(1)
@@ -212,6 +228,29 @@ struct ImportRequestView: View {
             confirmation = nil
             errorMessage = "Setlist could not save this event. Please try again."
             return nil
+        }
+    }
+}
+
+private struct EventDetailsStyle: GroupBoxStyle {
+    @Environment(\.setlistTheme) private var theme
+
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            configuration.label
+                .font(.caption)
+                .foregroundStyle(theme.text)
+                .padding(.horizontal, 10)
+            configuration.content
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(theme.card, in: RoundedRectangle(cornerRadius: theme.cardRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: theme.cardRadius)
+                        .strokeBorder(theme.line)
+                        .allowsHitTesting(false)
+                }
         }
     }
 }

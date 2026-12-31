@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MatchRequestTracksView: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var playback: PlaybackController
 
@@ -71,7 +72,7 @@ struct MatchRequestTracksView: View {
             }
             if let importError {
                 Label(importError, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(theme.error)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 12)
             }
@@ -106,9 +107,9 @@ struct MatchRequestTracksView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.muted)
                 .accessibilityHidden(true)
-            TextField("Search library", text: $query, prompt: Text("Search by artist, title or filename"))
+            TextField("Search library", text: $query, prompt: Text("Search by artist, title or filename").foregroundStyle(theme.muted))
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
             if !query.isEmpty {
@@ -123,8 +124,8 @@ struct MatchRequestTracksView: View {
             }
         }
         .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary).allowsHitTesting(false) }
+        .background(theme.card, in: RoundedRectangle(cornerRadius: theme.smallRadius))
+        .overlay { RoundedRectangle(cornerRadius: theme.smallRadius).strokeBorder(theme.line).allowsHitTesting(false) }
         .padding(.horizontal, 24)
         .padding(.vertical, 12)
     }
@@ -145,15 +146,15 @@ struct MatchRequestTracksView: View {
                 trackList("Suggested versions (\(total))") {
                     if let previousChoice {
                         trackRow(previousChoice, labels: ["Chosen before"], actionTitle: "Use this version")
-                        if !remaining.isEmpty || !downloads.isEmpty { Divider() }
+                        if !remaining.isEmpty || !downloads.isEmpty { SetlistDivider() }
                     }
                     ForEach(downloads, id: \.path) { track in
                         trackRow(track, labels: MatchEngine.versionLabels(for: track), actionTitle: "Use this version")
-                        if !remaining.isEmpty || track.path != downloads.last?.path { Divider() }
+                        if !remaining.isEmpty || track.path != downloads.last?.path { SetlistDivider() }
                     }
                     ForEach(remaining) { candidate in
                         trackRow(candidate.track, labels: candidate.versionLabels, confidence: candidate.confidence)
-                        if candidate.id != remaining.last?.id { Divider() }
+                        if candidate.id != remaining.last?.id { SetlistDivider() }
                     }
                 }
             }
@@ -172,7 +173,7 @@ struct MatchRequestTracksView: View {
                             labels: result.versionLabels,
                             searchMatch: MatchCatalog.verifiesSameSong(result, for: request)
                         )
-                        if result.track.id != search.results.last?.track.id { Divider() }
+                        if result.track.id != search.results.last?.track.id { SetlistDivider() }
                     }
                 }
                 .id(search.query)
@@ -188,8 +189,9 @@ struct MatchRequestTracksView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(title).font(.headline).accessibilityAddTraits(.isHeader)
                 LazyVStack(spacing: 0, content: rows)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary).allowsHitTesting(false) }
+                    .background { Rectangle().fill(theme.card) }
+                    .clipShape(RoundedRectangle(cornerRadius: theme.cardRadius))
+                    .overlay { RoundedRectangle(cornerRadius: theme.cardRadius).strokeBorder(theme.line).allowsHitTesting(false) }
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 24)

@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
-    @State private var route: AppRoute = .newEvent
+    @AppStorage("lastOpenedEventID") private var lastOpenedEventID = ""
+    @State private var route: AppRoute = .home
 
     private var selectedEvent: SetlistEvent? {
         guard case let .event(id) = route else { return nil }
@@ -16,7 +18,15 @@ struct ContentView: View {
                 route: $route
             )
         } detail: {
-            if case let .scanning(scanningEvent) = route {
+            if route == .home {
+                HomeView(
+                    events: eventStore.events,
+                    lastOpenedEventID: UUID(uuidString: lastOpenedEventID),
+                    onImport: { route = .newEvent },
+                    onOpenEvent: { route = .event($0) },
+                    onViewEvents: { route = .eventsHome }
+                )
+            } else if case let .scanning(scanningEvent) = route {
                 LibraryScanView(event: scanningEvent) {
                     route = .matching(scanningEvent.id)
                 }
@@ -47,6 +57,10 @@ struct ContentView: View {
                     .id(selectedEvent.id)
             }
         }
-        .tint(.setlistBlue)
+        .tint(theme.accent)
+        .background(theme.bg)
+        .onChange(of: route.activeEventID) { _, id in
+            if let id { lastOpenedEventID = id.uuidString }
+        }
     }
 }

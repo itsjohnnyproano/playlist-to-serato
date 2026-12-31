@@ -3,6 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MatchingView: View {
+    @Environment(\.setlistTheme) private var theme
     private enum RequestFilter { case all, unresolved }
 
     @EnvironmentObject private var eventStore: EventStore
@@ -33,7 +34,7 @@ struct MatchingView: View {
                 HStack(spacing: 0) {
                     requestList(event, requests: requests, unresolvedCount: unresolved.count)
                         .frame(width: 288)
-                    Divider()
+                    SetlistDivider(vertical: true)
                     candidatePanel(event, request: selected)
                         .safeAreaInset(edge: .bottom, spacing: 0) { PlaybackBar() }
                 }
@@ -53,7 +54,7 @@ struct MatchingView: View {
         }
         .onDisappear { playback.stop() }
         .alert("Create Serato crate", isPresented: $showCreateCrate) {
-            TextField("Crate name", text: $crateName)
+            TextField("Crate name", text: $crateName, prompt: Text("Crate name").foregroundStyle(theme.muted))
             Button("Cancel", role: .cancel) { }
             Button("Choose Serato folder…") { if let event { createSeratoCrate(event) } }
         } message: {
@@ -84,12 +85,12 @@ struct MatchingView: View {
                     Label("Back to Event", systemImage: "chevron.left")
                 }
                 .buttonStyle(.borderless)
-                .tint(.setlistBlue)
+                .tint(theme.accent)
 
                 Text("Match review").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 Text("\(event.requestSongs.count - unresolvedCount) of \(event.requestSongs.count) selected")
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                 if !event.requestSongs.isEmpty {
                     ProgressView(value: Double(event.requestSongs.count - unresolvedCount), total: Double(event.requestSongs.count))
                         .accessibilityLabel("Requests with a selected track")
@@ -104,11 +105,11 @@ struct MatchingView: View {
             }
             .padding(16)
 
-            Divider()
+            SetlistDivider()
             if requests.isEmpty && !isLoading {
                 Text(requestFilter == .unresolved ? "No unresolved requests" : "No requests in this event")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List(selection: $selectedRequestID) {
@@ -118,22 +119,27 @@ struct MatchingView: View {
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(2)
                             if isLoading {
-                                Text("Checking library…").font(.caption).foregroundStyle(.secondary)
+                                Text("Checking library…")
+                                    .font(.caption)
+                                    .foregroundStyle(selectedRequestID == request.id ? theme.selectedDetail : theme.muted)
                             } else {
                                 statusLabel(for: request, event: event, isSelectedRow: selectedRequestID == request.id)
                             }
                         }
                         .padding(.vertical, 4)
+                        .foregroundStyle(selectedRequestID == request.id ? theme.selectedText : theme.text)
+                        .listRowBackground(selectedRequestID == request.id ? theme.sel : theme.card)
                         .tag(request.id)
                     }
                 }
                 .listStyle(.inset)
+                .scrollContentBackground(.hidden)
             }
 
-            Divider()
+            SetlistDivider()
             exportActions(event)
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(theme.card)
     }
 
     private func exportActions(_ event: SetlistEvent) -> some View {
@@ -147,7 +153,7 @@ struct MatchingView: View {
                     Label("Create Serato Crate…", systemImage: "shippingbox")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SetlistButtonStyle())
                 .help("Quit Serato before creating a crate.")
 
                 Button {
@@ -156,7 +162,7 @@ struct MatchingView: View {
                     Label("Export M3U…", systemImage: "square.and.arrow.up")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(SetlistButtonStyle(prominent: false))
                 .help("Export a playlist while Serato stays open.")
             }
             .controlSize(.large)
@@ -184,13 +190,14 @@ struct MatchingView: View {
                         .accessibilityAddTraits(.isHeader)
                         .textSelection(.enabled)
                     if let notes = request.notes, !notes.isEmpty {
-                        Text(notes).foregroundStyle(.secondary)
+                        Text(notes).foregroundStyle(theme.muted)
                     }
                     HStack(alignment: .firstTextBaseline) {
                         statusLabel(for: request, event: event)
                         Spacer()
                         if chosenPath != nil {
                             Button("Clear Selection") { clearChoice(for: request) }
+                                .buttonStyle(SetlistButtonStyle(prominent: false))
                                 .controlSize(.small)
                         } else if event.dismissedSongsToFind.contains(request.id.uuidString) {
                             Button("Send back to Songs to Find", systemImage: "arrow.uturn.backward") {
@@ -205,17 +212,17 @@ struct MatchingView: View {
                     } else if let chosenPath, !matches.contains(where: { $0.track.path == chosenPath }) {
                         Text("Selected file: \(URL(fileURLWithPath: chosenPath).lastPathComponent)")
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.muted)
                     }
                     if let errorMessage {
                         Label(errorMessage, systemImage: "exclamationmark.circle")
                             .font(.subheadline)
-                            .foregroundStyle(.red)
+                            .foregroundStyle(theme.error)
                     }
                 }
                 .padding(24)
 
-                Divider()
+                SetlistDivider()
 
                 MatchRequestTracksView(
                     eventID: event.id, request: request, suggestions: matches, downloadedVersions: downloadedVersions[request.id] ?? [], previousChoice: previousChoices[request.id], chosenPath: chosenPath
@@ -272,7 +279,7 @@ struct MatchingView: View {
 
     private func statusLabel(for request: RequestedSong, event: SetlistEvent, isSelectedRow: Bool = false) -> some View {
         if event.substituteNames[request.id.uuidString] != nil {
-            return statusLabel("Substituted", symbol: "arrow.left.arrow.right", color: .setlistBlue, isSelectedRow: isSelectedRow)
+            return statusLabel("Substituted", symbol: "arrow.left.arrow.right", color: theme.accent, isSelectedRow: isSelectedRow)
         }
         let matches = candidates[request.id] ?? []
         let status = MatchEngine.status(for: request, event: event, candidates: matches)
@@ -281,27 +288,28 @@ struct MatchingView: View {
         let color: Color
         switch status {
         case .autoMatched:
-            (title, symbol, color) = ("Auto-matched", "checkmark.circle", .green)
+            (title, symbol, color) = ("Auto-matched", "checkmark.circle", theme.success)
         case .chosen:
-            (title, symbol, color) = ("Version selected", "checkmark.circle.fill", .secondary)
+            (title, symbol, color) = ("Version selected", "checkmark.circle.fill", theme.muted)
         case .missing where downloadedVersions[request.id] != nil:
-            (title, symbol, color) = ("Ready to review", "headphones", .orange)
+            (title, symbol, color) = ("Ready to review", "headphones", theme.warning)
         case .missing where !matches.isEmpty:
-            (title, symbol, color) = ("Needs a version", "exclamationmark.circle", .orange)
+            (title, symbol, color) = ("Needs a version", "exclamationmark.circle", theme.warning)
         case .missing:
-            (title, symbol, color) = ("No suggestions", "magnifyingglass", .red)
+            (title, symbol, color) = ("No suggestions", "magnifyingglass", theme.error)
         }
         return statusLabel(title, symbol: symbol, color: color, isSelectedRow: isSelectedRow)
     }
 
-    @ViewBuilder
     private func statusLabel(_ title: String, symbol: String, color: Color, isSelectedRow: Bool) -> some View {
-        let label = Label(title, systemImage: symbol).font(.caption)
-        if isSelectedRow {
-            label
-        } else {
-            label.foregroundStyle(color)
+        Label {
+            Text(title).foregroundStyle(isSelectedRow ? theme.selectedDetail : color)
+        } icon: {
+            Image(systemName: symbol)
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(isSelectedRow && theme.usesMonochromeSelection ? theme.selectedText : color)
         }
+        .font(.caption)
     }
 
     private func chosenCount(_ event: SetlistEvent) -> Int {

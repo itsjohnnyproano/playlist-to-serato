@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AppleMusicPlaylistImportView: View {
+    @Environment(\.setlistTheme) private var theme
     struct Draft {
         var link = ""
         var preview: AppleMusicPlaylistImport.Preview?
@@ -14,12 +15,12 @@ struct AppleMusicPlaylistImportView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 TextField("Apple Music playlist link", text: linkBinding,
-                          prompt: Text("https://music.apple.com/…/playlist/…"))
+                          prompt: Text("https://music.apple.com/…/playlist/…").foregroundStyle(theme.muted))
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(loadPlaylist)
 
                 Button("Load playlist", action: loadPlaylist)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(SetlistButtonStyle())
                     .disabled(!canLoad)
             }
 
@@ -27,10 +28,10 @@ struct AppleMusicPlaylistImportView: View {
                 ProgressView("Loading Apple Music playlist…")
             } else if let errorMessage {
                 Label(errorMessage, systemImage: "exclamationmark.circle")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(theme.error)
             } else if draft.preview == nil {
                 Text("Paste a shared playlist link to preview its songs.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             }
 
             if let preview = draft.preview {
@@ -40,14 +41,14 @@ struct AppleMusicPlaylistImportView: View {
                         .accessibilityAddTraits(.isHeader)
                     Label("\(preview.songs.count) songs loaded from Apple Music", systemImage: "checkmark.circle")
                         .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.muted)
                     Text("Save the event or check your library to add these songs to its Request list.")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.muted)
                     if preview.skippedTracks > 0 {
                         Text("Unavailable or non-song items skipped: \(preview.skippedTracks)")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.muted)
                     }
                 }
 
@@ -57,10 +58,10 @@ struct AppleMusicPlaylistImportView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(song.title).fontWeight(.medium)
                                 if !song.artist.isEmpty {
-                                    Text(song.artist).font(.caption).foregroundStyle(.secondary)
+                                    Text(song.artist).font(.caption).foregroundStyle(theme.muted)
                                 }
                             }
-                            Divider()
+                            SetlistDivider()
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
