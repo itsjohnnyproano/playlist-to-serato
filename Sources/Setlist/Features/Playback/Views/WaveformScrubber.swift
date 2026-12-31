@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WaveformScrubber: View {
+    @Environment(\.setlistTheme) private var theme
     let samples: [Float]
     let progress: Double
     let seek: (Double) -> Void
@@ -14,14 +15,14 @@ struct WaveformScrubber: View {
                 HStack(spacing: gap) {
                     ForEach(Array(bars.enumerated()), id: \.offset) { index, sample in
                         Capsule()
-                            .fill(Double(index) / Double(max(bars.count - 1, 1)) <= progress ? Color.setlistBlue : Color.secondary.opacity(0.25))
+                            .fill(Double(index) / Double(max(bars.count - 1, 1)) <= progress ? theme.accent : theme.muted.opacity(0.40))
                             .frame(width: barWidth, height: max(4, CGFloat(sample) * proxy.size.height))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 Capsule()
-                    .fill(Color.primary.opacity(0.72))
+                    .fill(theme.text)
                     .frame(width: 2, height: proxy.size.height + 8)
                     .offset(x: min(max(progress * proxy.size.width, 0), max(0, proxy.size.width - 2)))
             }

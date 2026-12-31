@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LibraryScanView: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
     let event: SetlistEvent
@@ -17,20 +18,20 @@ struct LibraryScanView: View {
             VStack(spacing: 12) {
                 Text(event.name.uppercased())
                     .font(.headline)
-                    .foregroundStyle(Color.setlistBlue)
+                    .foregroundStyle(theme.accent)
                 Text(finished ? "Your library is indexed." : "Looking through your library.")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                 Text(finished
                      ? "Setlist found \(trackIndexStore.tracks.count) local tracks. Nothing in your music or Serato library was changed."
                      : "Comparing the request against your approved music folders. This scan is read-only.")
                     .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                     .multilineTextAlignment(.center)
             }
 
             Image(systemName: finished ? "checkmark.circle.fill" : "music.note")
                 .font(.system(size: 82))
-                .foregroundStyle(finished ? .green : Color.setlistBlue)
+                .foregroundStyle(finished ? theme.success : theme.accent)
                 .symbolEffect(.pulse, options: .repeating, isActive: !finished)
 
             VStack(spacing: 12) {
@@ -47,17 +48,17 @@ struct LibraryScanView: View {
                 }
                 Text(update.currentFileName ?? update.phase)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
                     .lineLimit(1)
             }
 
             GroupBox {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.success)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Read-only scan").fontWeight(.semibold).foregroundStyle(.green)
+                        Text("Read-only scan").fontWeight(.semibold).foregroundStyle(theme.success)
                         Text("Serato folders, crates, backups, and music files are excluded from changes. Setlist only reads supported audio metadata.")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(theme.muted)
                     }
                 }
                 .padding(4)
@@ -65,12 +66,12 @@ struct LibraryScanView: View {
             .frame(maxWidth: 620)
 
             if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
+                Text(errorMessage).foregroundStyle(theme.error)
             }
             if skippedPathCount > 0 {
                 Text("\(skippedPathCount) location\(skippedPathCount == 1 ? " was" : "s were") skipped because Setlist could not read them. Reapprove or reconnect them, then refresh the library.")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(theme.warning)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 620)
             }
@@ -78,19 +79,19 @@ struct LibraryScanView: View {
             HStack {
                 if finished {
                     Button("Return to event", action: onDone)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(SetlistButtonStyle())
                 } else {
                     Button("Cancel scan") {
                         task?.cancel()
                         onDone()
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SetlistButtonStyle(prominent: false))
                 }
             }
         }
         .padding(48)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(theme.bg)
         .task { startScan() }
         .onDisappear { task?.cancel() }
     }
@@ -98,7 +99,7 @@ struct LibraryScanView: View {
     private func scanMetric(_ value: String, label: String) -> some View {
         VStack(spacing: 3) {
             Text(value).font(.title2.weight(.semibold))
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.caption).foregroundStyle(theme.muted)
         }
         .frame(minWidth: 110)
     }

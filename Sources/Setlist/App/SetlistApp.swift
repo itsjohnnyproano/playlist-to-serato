@@ -9,6 +9,10 @@ struct SetlistApp: App {
     @StateObject private var trackIndexStore = TrackIndexStore()
     @StateObject private var playback = PlaybackController()
 
+    @AppStorage(SetlistTheme.preferenceKey) private var themeID = SetlistTheme.daylight.id
+
+    private var theme: SetlistTheme { .named(themeID) }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -16,13 +20,24 @@ struct SetlistApp: App {
                 .environmentObject(musicLocationStore)
                 .environmentObject(trackIndexStore)
                 .environmentObject(playback)
+                .environment(\.setlistTheme, theme)
+                .foregroundStyle(theme.text, theme.muted)
+                .preferredColorScheme(theme.scheme)
+                .background(theme.bg)
+                .onChange(of: themeID, initial: true) {
+                    NSApp.appearance = NSAppearance(named: theme.dark ? .darkAqua : .aqua)
+                }
                 .frame(minWidth: 1_050, minHeight: 700)
                 .task { await trackIndexStore.loadSavedIndex() }
         }
         .windowStyle(.hiddenTitleBar)
 
         Settings {
-            SetlistSettingsView()
+            SetlistSettingsView(themeID: $themeID)
+                .environment(\.setlistTheme, theme)
+                .foregroundStyle(theme.text, theme.muted)
+                .tint(theme.accent)
+                .preferredColorScheme(theme.scheme)
         }
     }
 }

@@ -1,33 +1,47 @@
 import SwiftUI
 
 struct Sidebar: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var eventStore: EventStore
     @Binding var route: AppRoute
     @State private var errorMessage: String?
 
     var body: some View {
-        List(selection: selectedEventID) {
+        List {
             Section("Library") {
-                SidebarMenuRow(title: "Events", systemImage: "calendar") {
+                SidebarMenuRow(title: "Home", systemImage: "house", isCurrent: route == .home) {
+                    route = .home
+                }
+                SidebarMenuRow(title: "Events", systemImage: "calendar", isCurrent: route == .eventsHome) {
                     route = .eventsHome
                 }
-                SidebarMenuRow(title: "Songs to Find", systemImage: "music.note.list") {
+                SidebarMenuRow(title: "Songs to Find", systemImage: "music.note.list", isCurrent: route == .songsToFind) {
                     route = .songsToFind
                 }
-                SidebarMenuRow(title: "Music locations", systemImage: "externaldrive") {
+                SidebarMenuRow(title: "Music locations", systemImage: "externaldrive", isCurrent: route == .musicLocations) {
                     route = .musicLocations
                 }
             }
 
             Section("Events") {
                 ForEach(eventStore.events) { event in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(event.name).fontWeight(.semibold)
-                        Text(eventSummary(event))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    let isCurrent = route.activeEventID == event.id
+                    Button {
+                        route = .event(event.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(event.name).fontWeight(.semibold)
+                            Text(eventSummary(event))
+                                .font(.caption)
+                                .foregroundStyle(isCurrent ? theme.selectedDetail : theme.muted)
+                        }
+                        .foregroundStyle(isCurrent ? theme.selectedText : theme.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .tag(event.id)
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    .listRowBackground(isCurrent ? theme.sel : Color.clear)
                     .contextMenu {
                         Button("Delete event", role: .destructive) {
                             do {
@@ -43,6 +57,8 @@ struct Sidebar: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(theme.side)
         .navigationTitle("Setlist")
         .toolbar {
             Button {
@@ -61,18 +77,6 @@ struct Sidebar: View {
         }
     }
 
-    private var selectedEventID: Binding<SetlistEvent.ID?> {
-        Binding(
-            get: {
-                guard case let .event(id) = route else { return nil }
-                return id
-            },
-            set: { id in
-                route = id.map(AppRoute.event) ?? .eventsHome
-            }
-        )
-    }
-
     private func eventSummary(_ event: SetlistEvent) -> String {
         let date = event.date?.formatted(.dateTime.month(.abbreviated).day()) ?? "No date"
         let requests = event.requestSongs.isEmpty ? "Draft" : "\(event.requestSongs.count) requests"
@@ -81,25 +85,31 @@ struct Sidebar: View {
 }
 
 private struct SidebarMenuRow: View {
+    @Environment(\.setlistTheme) private var theme
     let title: String
     let systemImage: String
-    var isAvailable = true
+    var isCurrent = false
     let action: () -> Void
     @State private var isHovered = false
 
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .foregroundStyle(isAvailable ? .primary : .secondary)
+            Label {
+                Text(title).foregroundStyle(isCurrent ? theme.selectedText : theme.text)
+            } icon: {
+                Image(systemName: systemImage)
+                    .symbolRenderingMode(.monochrome)
+                    .foregroundStyle(isCurrent ? theme.selectedText : theme.accent)
+            }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 7)
-                .background(isHovered ? Color.primary.opacity(0.08) : .clear)
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(isCurrent ? theme.sel : isHovered ? theme.hover : .clear)
+                .clipShape(RoundedRectangle(cornerRadius: theme.smallRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: theme.smallRadius, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(!isAvailable)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
         .onHover { isHovered = $0 }
     }
 }

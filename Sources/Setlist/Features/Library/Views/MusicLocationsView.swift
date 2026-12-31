@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct MusicLocationsView: View {
+    @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
     @State private var errorMessage: String?
@@ -11,12 +12,12 @@ struct MusicLocationsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("LIBRARY SETUP")
                     .font(.headline)
-                    .foregroundStyle(Color.setlistBlue)
+                    .foregroundStyle(theme.accent)
                 Text("Your music stays in your hands.")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                 Text("Choose only the folders or drives Setlist may scan. Nothing is scanned until you start a library check.")
                     .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.muted)
             }
 
             GroupBox("Approved music locations") {
@@ -31,12 +32,12 @@ struct MusicLocationsView: View {
                         ForEach(musicLocationStore.locations) { location in
                             HStack(spacing: 12) {
                                 Image(systemName: "folder.fill")
-                                    .foregroundStyle(Color.setlistBlue)
+                                    .foregroundStyle(theme.accent)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(location.displayName).fontWeight(.semibold)
                                     Text(location.path)
                                         .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(theme.muted)
                                         .lineLimit(1)
                                 }
                                 Spacer()
@@ -52,7 +53,7 @@ struct MusicLocationsView: View {
                                 .buttonStyle(.borderless)
                             }
                             .padding(.vertical, 12)
-                            if location.id != musicLocationStore.locations.last?.id { Divider() }
+                            if location.id != musicLocationStore.locations.last?.id { SetlistDivider() }
                         }
                     }
                     .padding(.horizontal, 4)
@@ -61,7 +62,7 @@ struct MusicLocationsView: View {
 
             HStack {
                 Label("Setlist will never move, rename, edit, or delete a music file.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(theme.success)
                 Spacer()
                 if !trackIndexStore.tracks.isEmpty {
                     Button("Re-index library") {
@@ -73,27 +74,27 @@ struct MusicLocationsView: View {
                             errorMessage = "Setlist could not prepare the library for a fresh index."
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(SetlistButtonStyle(prominent: false))
                 }
                 Button("Add music folder…") { chooseFolder() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(SetlistButtonStyle())
             }
 
             if indexRefreshNeeded {
                 Label("Library re-index is ready. Open an event and choose “Check my library” to start the read-only scan.", systemImage: "arrow.clockwise.circle.fill")
                     .font(.callout)
-                    .foregroundStyle(Color.setlistBlue)
+                    .foregroundStyle(theme.accent)
             }
 
             if let errorMessage {
                 Text(errorMessage)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(theme.error)
             }
             Spacer()
         }
         .padding(48)
         .frame(maxWidth: 920, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(theme.bg)
     }
 
     private func chooseFolder() {
