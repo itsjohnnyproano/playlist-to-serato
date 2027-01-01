@@ -64,33 +64,32 @@ final class PlaybackController: NSObject, ObservableObject {
     private func loadAndPlay(track: LocalTrack, locations: [MusicLocation]) {
         stop()
         errorMessage = nil
-        let fileURL = URL(fileURLWithPath: track.path)
-
         do {
-            try accessApprovedLocation(containing: fileURL, locations: locations)
+            let fileURL = try accessApprovedFile(at: URL(fileURLWithPath: track.path), locations: locations)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else { throw PlaybackError.fileUnavailable }
+            guard FileManager.default.isReadableFile(atPath: fileURL.path) else { throw PlaybackError.fileUnreadable }
             let newPlayer = try AVAudioPlayer(contentsOf: fileURL)
-            newPlayer.prepareToPlay()
             player = newPlayer
             currentTrack = track
             duration = newPlayer.duration
             startProgressTimer()
             guard newPlayer.play() else { throw PlaybackError.couldNotStartPlayback }
             isPlaying = true
-            loadWaveform(for: fileURL)
+            loadWaveform(for: fileURL, trackPath: track.path)
         } catch {
             stop()
             errorMessage = "Setlist could not play this local file. \(error.localizedDescription)"
         }
     }
 
-    private func accessApprovedLocation(containing fileURL: URL, locations: [MusicLocation]) throws {
+    private func accessApprovedFile(at fileURL: URL, locations: [MusicLocation]) throws -> URL {
         guard let location = locations
             .filter({ fileURL.path.hasPrefix($0.path + "/") || fileURL.path == $0.path })
             .max(by: { $0.path.count < $1.path.count }) else {
             throw PlaybackError.fileOutsideApprovedLocations
         }
 
-        guard location.usesSecurityScope else { return }
+        guard location.usesSecurityScope else { return fileURL }
         var isStale = false
         let folderURL = try URL(
             resolvingBookmarkData: location.bookmarkData,
@@ -102,6 +101,11 @@ final class PlaybackController: NSObject, ObservableObject {
             throw PlaybackError.reapproveLocation(location.displayName)
         }
         scopedFolderURL = folderURL
+        let relative = fileURL.pathComponents.dropFirst(URL(fileURLWithPath: location.path).pathComponents.count)
+        let resolvedFile = relative.reduce(folderURL) { $0.appendingPathComponent($1) }
+        guard resolvedFile.resolvingSymlinksInPath().pathComponents.starts(with: folderURL.resolvingSymlinksInPath().pathComponents)
+        else { throw PlaybackError.fileOutsideApprovedLocations }
+        return resolvedFile
     }
 
     private func releaseFolderAccess() {
@@ -125,14 +129,16 @@ final class PlaybackController: NSObject, ObservableObject {
         }
     }
 
-    private func loadWaveform(for fileURL: URL) {
+    private func loadWaveform(for fileURL: URL, trackPath: String) {
         waveformTask?.cancel()
         waveform = []
         waveformTask = Task.detached(priority: .utility) { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(200)) }
+            catch { return }
             let samples = WaveformGenerator.samples(for: fileURL, bucketCount: 96)
             guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
-                guard self?.currentTrack?.path == fileURL.path else { return }
+                guard self?.currentTrack?.path == trackPath else { return }
                 self?.waveform = samples
             }
         }
@@ -142,6 +148,8 @@ final class PlaybackController: NSObject, ObservableObject {
 private enum PlaybackError: LocalizedError {
     case fileOutsideApprovedLocations
     case reapproveLocation(String)
+    case fileUnavailable
+    case fileUnreadable
     case couldNotStartPlayback
 
     var errorDescription: String? {
@@ -150,6 +158,10 @@ private enum PlaybackError: LocalizedError {
             "This file is no longer inside an approved music location."
         case let .reapproveLocation(name):
             "Please approve \(name) again in Music locations."
+        case .fileUnavailable:
+            "The file isn’t at its indexed location. Reconnect its drive or refresh the library."
+        case .fileUnreadable:
+            "macOS can’t read this file. Check the folder in Music locations."
         case .couldNotStartPlayback:
             "This audio file could not be started."
         }

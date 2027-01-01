@@ -4,7 +4,7 @@ struct LibraryScanView: View {
     @Environment(\.setlistTheme) private var theme
     @EnvironmentObject private var musicLocationStore: MusicLocationStore
     @EnvironmentObject private var trackIndexStore: TrackIndexStore
-    let event: SetlistEvent
+    let event: SetlistEvent?
     let onDone: () -> Void
 
     @State private var update = ScanUpdate(phase: "Preparing scan", completed: 0, total: 0, currentFileName: nil)
@@ -16,14 +16,14 @@ struct LibraryScanView: View {
     var body: some View {
         VStack(spacing: 28) {
             VStack(spacing: 12) {
-                Text(event.name.uppercased())
+                Text(event?.name.uppercased() ?? "MUSIC LIBRARY")
                     .font(.headline)
                     .foregroundStyle(theme.accent)
                 Text(finished ? "Your library is indexed." : "Looking through your library.")
                     .font(.system(size: 40, weight: .bold, design: .rounded))
                 Text(finished
                      ? "Setlist found \(trackIndexStore.tracks.count) local tracks. Nothing in your music or Serato library was changed."
-                     : "Comparing the request against your approved music folders. This scan is read-only.")
+                     : "Reading metadata from your approved music folders. This scan is read-only.")
                     .font(.title3)
                     .foregroundStyle(theme.muted)
                     .multilineTextAlignment(.center)
@@ -78,7 +78,7 @@ struct LibraryScanView: View {
 
             HStack {
                 if finished {
-                    Button("Return to event", action: onDone)
+                    Button(event == nil ? "Return to Music Library" : "Return to event", action: onDone)
                         .buttonStyle(SetlistButtonStyle())
                 } else {
                     Button("Cancel scan") {

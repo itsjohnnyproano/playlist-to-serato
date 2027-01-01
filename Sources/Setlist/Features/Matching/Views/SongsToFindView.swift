@@ -265,7 +265,7 @@ struct SongsToFindView: View {
                     .foregroundStyle(theme.accent)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text([track.fileType, duration].compactMap { $0 }.joined(separator: " · "))
+                Text([track.bpmDisplay.map { "\($0) BPM" }, track.fileType, duration].compactMap { $0 }.joined(separator: " · "))
                 Text(filename).lineLimit(1).truncationMode(.middle).help(track.path)
             }
             .font(.caption)

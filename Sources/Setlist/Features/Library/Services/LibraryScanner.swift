@@ -1,3 +1,4 @@
+import AudioToolbox
 import AVFoundation
 import Foundation
 
@@ -52,6 +53,28 @@ enum LibraryScanner {
             }
             try Task.checkCancellation()
             return track
+        }
+        throw LibraryScannerError.trackOutsideApprovedFolders
+    }
+
+    static func inspectEditableTags(_ track: LocalTrack, locations: [MusicLocation]) throws -> TrackTagEditor.Snapshot {
+        try withApprovedTrackFile(track, locations: locations, read: TrackTagEditor.inspect)
+    }
+
+    static func withApprovedTrackFile<Value>(
+        _ track: LocalTrack, locations: [MusicLocation], read: (URL) throws -> Value
+    ) throws -> Value {
+        let file = URL(fileURLWithPath: track.path)
+        for location in locations {
+            guard let resolved = try? resolve([location]).first else { continue }
+            defer { resolved.stopAccessing() }
+            let root = resolved.url.resolvingSymlinksInPath().standardizedFileURL
+            let canonical = file.resolvingSymlinksInPath().standardizedFileURL
+            guard canonical.pathComponents.starts(with: root.pathComponents) else { continue }
+            let relative = canonical.pathComponents.dropFirst(root.pathComponents.count)
+            guard !relative.isEmpty, !relative.contains(where: { $0.hasPrefix(".") || isExcludedFolder(named: $0) })
+            else { throw LibraryScannerError.trackOutsideApprovedFolders }
+            return try read(file)
         }
         throw LibraryScannerError.trackOutsideApprovedFolders
     }
@@ -236,6 +259,25 @@ enum LibraryScanner {
         let title = await metadataString(for: metadata.first(where: { $0.commonKey?.rawValue == "title" }))
             ?? url.deletingPathExtension().lastPathComponent
         let artist = await metadataString(for: metadata.first(where: { $0.commonKey?.rawValue == "artist" })) ?? ""
+        let items = (try? await asset.load(.metadata)) ?? []
+        let bpm = await taggedBPM(in: items) ?? audioFileBPM(at: url)
+        let genre = await metadataString(for: items.first { item in
+            let key = (item.key as? String)?.lowercased() ?? ""
+            return item.identifier == .id3MetadataContentType || item.identifier == .iTunesMetadataUserGenre
+                || ["tco", "tcon", "©gen", "genre"].contains(key)
+        })
+        let date = await metadataString(for: items.first { item in
+            let key = (item.key as? String)?.lowercased() ?? ""
+            return item.identifier == .id3MetadataYear || item.identifier == .id3MetadataRecordingTime
+                || item.identifier == .iTunesMetadataReleaseDate
+                || ["tye", "tyer", "tdrc", "©day", "date", "year"].contains(key)
+        })
+        let year = String((date ?? "").prefix(4))
+        var tags = TrackTags(genre: genre ?? "", year: TrackTags(year: year).valid ? year : "").cleaned
+        if (tags.genre.isEmpty || tags.year.isEmpty), TrackTagEditor.supports(url.pathExtension),
+           let onDisk = try? TrackTagEditor.inspect(url).tags {
+            tags = tags.applying(onDisk.cleaned, replacingExisting: false)
+        }
         let sourceFolder = sourceFolders.first(where: { url.path.hasPrefix($0.path) })?.lastPathComponent ?? "Music"
 
         return LocalTrack(
@@ -246,10 +288,49 @@ enum LibraryScanner {
             duration: duration?.seconds.isFinite == true ? duration?.seconds : nil,
             bitrateKbps: dataRate.map { Int(($0 / 1_000).rounded()) },
             sourceFolder: sourceFolder,
+            bpm: bpm,
+            didReadBPM: true,
             fileSize: file.fileSize,
             modificationDate: file.modificationDate,
-            modificationTimeNanoseconds: file.modificationTimeNanoseconds
+            modificationTimeNanoseconds: file.modificationTimeNanoseconds,
+            indexedTags: tags
         )
+    }
+
+    private static func taggedBPM(in items: [AVMetadataItem]) async -> Double? {
+        for item in items {
+            let key = (item.key as? String)?.lowercased() ?? ""
+            guard item.identifier == .id3MetadataBeatsPerMinute
+                || item.identifier == .iTunesMetadataBeatsPerMin
+                || ["tbpm", "tmpo", "bpm", "tempo"].contains(key) else { continue }
+            if let number = try? await item.load(.numberValue),
+               let bpm = parseBPM(number.stringValue) { return bpm }
+            if let text = try? await item.load(.stringValue),
+               let bpm = parseBPM(text) { return bpm }
+        }
+        return nil
+    }
+
+    private static func audioFileBPM(at url: URL) -> Double? {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return nil }
+        defer { AudioFileClose(file) }
+
+        var metadata: Unmanaged<CFDictionary>?
+        var size = UInt32(MemoryLayout.size(ofValue: metadata))
+        guard AudioFileGetProperty(file, kAudioFilePropertyInfoDictionary, &size, &metadata) == noErr,
+              let fields = metadata?.takeRetainedValue() as? [String: String],
+              let value = fields[kAFInfoDictionary_Tempo] ?? fields["BPM"] ?? fields["bpm"] else { return nil }
+        return parseBPM(value)
+    }
+
+    static func parseBPM(_ tag: String) -> Double? {
+        let text = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let number = text.hasSuffix("bpm")
+            ? text.dropLast(3).trimmingCharacters(in: .whitespacesAndNewlines)
+            : text
+        guard let bpm = Double(number), bpm.isFinite, bpm > 0 else { return nil }
+        return bpm
     }
 
     private static func metadataString(for item: AVMetadataItem?) async -> String? {
@@ -272,7 +353,7 @@ private struct AudioFileDescriptor: Sendable {
 
 private extension LocalTrack {
     func matches(_ file: AudioFileDescriptor) -> Bool {
-        guard let fileSize, let storedFingerprint = modificationTimeNanoseconds, let currentFingerprint = file.modificationTimeNanoseconds else { return false }
+        guard didReadBPM, indexedTags != nil, let fileSize, let storedFingerprint = modificationTimeNanoseconds, let currentFingerprint = file.modificationTimeNanoseconds else { return false }
         return self.fileSize == fileSize
             && storedFingerprint == currentFingerprint
     }

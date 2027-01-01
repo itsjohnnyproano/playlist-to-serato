@@ -6,6 +6,8 @@ enum AppRoute: Equatable {
     case newEvent
     case songsToFind
     case musicLocations
+    case musicLibrary
+    case scanningLibrary
     case event(SetlistEvent.ID)
     case scanning(SetlistEvent)
     case matching(SetlistEvent.ID)

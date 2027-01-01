@@ -18,6 +18,9 @@ struct Sidebar: View {
                 SidebarMenuRow(title: "Songs to Find", systemImage: "music.note.list", isCurrent: route == .songsToFind) {
                     route = .songsToFind
                 }
+                SidebarMenuRow(title: "Music Library", systemImage: "music.note", isCurrent: route == .musicLibrary || route == .scanningLibrary) {
+                    route = .musicLibrary
+                }
                 SidebarMenuRow(title: "Music locations", systemImage: "externaldrive", isCurrent: route == .musicLocations) {
                     route = .musicLocations
                 }

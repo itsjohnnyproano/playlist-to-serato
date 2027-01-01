@@ -61,7 +61,7 @@ struct MusicLocationsView: View {
             }
 
             HStack {
-                Label("Setlist will never move, rename, edit, or delete a music file.", systemImage: "checkmark.circle.fill")
+                Label("Scanning is read-only. Tag Review writes genre and year when you apply changes.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(theme.success)
                 Spacer()
                 if !trackIndexStore.tracks.isEmpty {

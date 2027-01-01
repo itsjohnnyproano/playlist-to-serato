@@ -74,6 +74,6 @@ struct TrackVersionRow: View {
     private var details: String {
         let duration = track.duration.map { Duration.seconds($0).formatted(.time(pattern: .minuteSecond)) }
         let bitrate = track.bitrateKbps.map { "~\($0) kbps" }
-        return [track.fileType, duration, bitrate].compactMap { $0 }.joined(separator: " · ")
+        return [track.bpmDisplay.map { "\($0) BPM" }, track.fileType, duration, bitrate].compactMap { $0 }.joined(separator: " · ")
     }
 }

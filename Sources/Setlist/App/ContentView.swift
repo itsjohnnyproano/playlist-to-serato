@@ -17,6 +17,7 @@ struct ContentView: View {
             Sidebar(
                 route: $route
             )
+            .navigationSplitViewColumnWidth(min: 205, ideal: 230, max: 320)
         } detail: {
             if route == .home {
                 HomeView(
@@ -36,6 +37,13 @@ struct ContentView: View {
                 }
             } else if route == .songsToFind {
                 SongsToFindView()
+            } else if route == .musicLibrary {
+                MusicLibraryView(
+                    onRefresh: { route = .scanningLibrary },
+                    onMusicLocations: { route = .musicLocations }
+                )
+            } else if route == .scanningLibrary {
+                LibraryScanView(event: nil) { route = .musicLibrary }
             } else if route == .musicLocations {
                 MusicLocationsView()
             } else if route == .eventsHome {

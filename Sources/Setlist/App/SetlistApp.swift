@@ -20,6 +20,7 @@ struct SetlistApp: App {
                 .environmentObject(musicLocationStore)
                 .environmentObject(trackIndexStore)
                 .environmentObject(playback)
+                .environment(\.libraryPlayback, playback)
                 .environment(\.setlistTheme, theme)
                 .foregroundStyle(theme.text, theme.muted)
                 .preferredColorScheme(theme.scheme)

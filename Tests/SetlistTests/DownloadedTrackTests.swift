@@ -42,6 +42,38 @@ final class DownloadedTrackTests: XCTestCase {
         }
     }
 
+    func testTaggedBPMIsReadFromTheFileAndSurvivesIndexEncoding() async throws {
+        guard #available(macOS 15, *) else { throw XCTSkip("Fixture export uses macOS 15 APIs.") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("Silence.wav")
+        let tagged = folder.appendingPathComponent("Tagged.m4a")
+        try writeSilence(to: source)
+        let exporter = try XCTUnwrap(AVAssetExportSession(asset: AVURLAsset(url: source), presetName: AVAssetExportPresetAppleM4A))
+        let bpm = AVMutableMetadataItem()
+        bpm.identifier = .iTunesMetadataBeatsPerMin
+        bpm.value = NSNumber(value: 124)
+        bpm.dataType = kCMMetadataBaseDataType_SInt16 as String
+        exporter.metadata = [bpm]
+        try await exporter.export(to: tagged, as: .m4a)
+
+        let location = try MusicLocation(url: folder)
+        let track = try await LibraryScanner.readDownloadedTrack(tagged, locations: [location])
+        let untagged = try await LibraryScanner.readDownloadedTrack(source, locations: [location])
+        XCTAssertEqual(track.bpm, 124)
+        XCTAssertNil(untagged.bpm)
+        XCTAssertTrue(untagged.didReadBPM)
+        XCTAssertEqual(try JSONDecoder().decode(LocalTrack.self, from: JSONEncoder().encode(track)).bpm, 124)
+    }
+
+    func testBPMParserRejectsInvalidAndNonPositiveTags() {
+        XCTAssertEqual(LibraryScanner.parseBPM(" 124.5 BPM "), 124.5)
+        for input in ["", "NaN", "inf", "-90", "0", "120-125"] {
+            XCTAssertNil(LibraryScanner.parseBPM(input), input)
+        }
+    }
+
     private func writeSilence(to url: URL) throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4_410))
